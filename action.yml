@@ -13,8 +13,10 @@ inputs:
       Enables only the high-ROI options (fast removals of large directories).
       The slow apt-based large-packages and the risky preinstalled-runtimes options are kept disabled.
       Has no effect on self-hosted or non-Linux runners.
+      Disabled by default because it adds a significant fixed time to every job
+      while only a few workflows actually run out of disk space.
     required: false
-    default: "true"
+    default: "false"
   extra-nix-config:
     description: Append nix.conf settings
     required: false
@@ -37,6 +39,9 @@ runs:
     # 空き容量を増やすため、
     # Nixをインストールする前に不要なプリインストールソフトウェアを削除します。
     # GitHubホステッドのLinuxランナーでのみ実行します。
+    # 空き容量が足りなくなるワークフローはごく一部なのに、
+    # 全てのジョブにかなりの固定時間がかかるため、
+    # デフォルトでは無効にして必要なリポジトリでだけ有効にします。
     # 費用対効果の観点から、
     # 高速かつ大容量を解放できて、
     # Nixなどによって、

@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ncaq/nix-composite-action@v3
+      - uses: ncaq/nix-composite-action@v4.0.0
       - run: nix flake check
 ```
 
@@ -51,7 +51,7 @@ jobs:
 
 | Name                  | Description                                    | Required | Default                         |
 | --------------------- | ---------------------------------------------- | -------- | ------------------------------- |
-| `free-disk-space`     | Free disk space on GitHub-hosted Linux only    | No       | `true`                          |
+| `free-disk-space`     | Free disk space on GitHub-hosted Linux only    | No       | `false`                         |
 | `extra-nix-config`    | Append nix.conf settings                       | No       | `""`                            |
 | `niks3-endpoint`      | niks3 server endpoint URL                      | No       | `https://niks3-public.ncaq.net` |
 | `niks3-drain-timeout` | Seconds to wait for the upload daemon to drain | No       | `3600`                          |
@@ -60,12 +60,23 @@ jobs:
 
 ### Free disk space
 
-On GitHub-hosted Ubuntu runners,
+This step is disabled by default.
+Only a few workflows actually run out of disk space,
+while the step adds a significant fixed time to every job.
+Set `free-disk-space: true` in workflows that run out of disk space.
+
+```yaml
+- uses: ncaq/nix-composite-action@v4.0.0
+  with:
+    free-disk-space: true
+```
+
+When enabled on GitHub-hosted Ubuntu runners,
 [jlumbroso/free-disk-space](https://github.com/jlumbroso/free-disk-space)
 removes pre-installed software
 before Nix installs to enlarge the root partition where `/nix/store` lives.
 
-Only the fast removals of large directories (Android SDK, .NET, Haskell) are enabled by default.
+Only the fast removals of large directories (Android SDK, .NET, Haskell) are enabled.
 
 - `docker-images`
 - `large-packages`
@@ -73,8 +84,6 @@ Only the fast removals of large directories (Android SDK, .NET, Haskell) are ena
 - `swap-storage`
 
 are kept disabled.
-
-Set `free-disk-space: false` to skip this step.
 
 The step is a no-op on self-hosted or non-Linux runners.
 
