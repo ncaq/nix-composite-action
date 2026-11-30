@@ -33,8 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # actionlintが`$/`構文に未対応なので従来の`./`を使う。https://github.com/rhysd/actionlint/issues/711
-      - uses: ./ # zizmor: ignore[self-repository]
+      - uses: $/
       # アクションはniks3-actionをセットアップする前にniks3をビルドするため、
       # その時点では`post-build-hook`が設定されておらず、
       # niks3自身はキャッシュにpushされません。
