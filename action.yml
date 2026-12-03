@@ -88,6 +88,8 @@ runs:
     # webのログ表示、
     # ダウンロードした生のログ、
     # `gh run view --log`のどれでもエスケープシーケンスが混ざらずに読めます。
+    # 初回の取得ではNixがダウンロードするパスを数百行も表示して出力が埋もれるため、
+    # 取得はグループに折り畳んでから実行します。
     # ジョブのサマリにも折り畳んで載せることで、
     # ログを開かなくても確認でき、
     # サマリを他の用途に使うワークフローの邪魔にもならないようにしています。
@@ -100,6 +102,9 @@ runs:
       env:
         ACTION_PATH: ${{ github.action_path }}
       run: |
+        echo '::group::Fetch fastfetch'
+        nix build --no-update-lock-file --no-link "$ACTION_PATH#fastfetch"
+        echo '::endgroup::'
         info="$(nix run --no-update-lock-file "$ACTION_PATH#fastfetch" -- --config "$ACTION_PATH/fastfetch.jsonc")"
         printf '%s\n' "$info"
         {
