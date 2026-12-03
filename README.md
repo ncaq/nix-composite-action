@@ -106,6 +106,13 @@ To help compare run times and investigate failures,
 prints the runner's OS, host, BIOS, CPU, GPU, memory, and disk information.
 The host and BIOS lines are a clue to which cloud the runner came from.
 
+Since every job fetches fastfetch,
+the flake builds it from `fastfetch.minimal` of nixpkgs without the shell completions,
+which shrinks the closure from about 441 MiB to about 49 MiB.
+Like niks3, the build is not on `cache.nixos.org`
+and is substituted from `https://niks3-public.ncaq.net`,
+populated by the CI of this repository.
+
 The output is plain text without a logo or colors,
 so it reads the same in the web log viewer, downloaded raw logs, and `gh run view --log`.
 It is also added to the job summary inside a collapsed `<details>` block.
