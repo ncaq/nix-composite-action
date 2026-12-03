@@ -17,6 +17,12 @@ inputs:
       while only a few workflows actually run out of disk space.
     required: false
     default: "false"
+  show-runner-info:
+    description: >-
+      Show the runner's hardware and OS information by fastfetch
+      in the log and the job summary.
+    required: false
+    default: "true"
   extra-nix-config:
     description: Append nix.conf settings
     required: false
@@ -74,6 +80,37 @@ runs:
         extra_nix_config: |
           ${{ runner.environment == 'github-hosted' && 'accept-flake-config = true' || '' }}
           ${{ inputs.extra-nix-config }}
+
+    # ホステッドランナーはAzureだけでなくAWSからも調達されるようになり、
+    # 同じラベルでもCPUなどのハードウェアがジョブごとに変わりうるため、
+    # 実行時間の比較や不具合の調査の手がかりとしてランナーの情報を表示します。
+    # 設定ファイルでロゴと色を無効にしているため、
+    # webのログ表示、
+    # ダウンロードした生のログ、
+    # `gh run view --log`のどれでもエスケープシーケンスが混ざらずに読めます。
+    # ジョブのサマリにも折り畳んで載せることで、
+    # ログを開かなくても確認でき、
+    # サマリを他の用途に使うワークフローの邪魔にもならないようにしています。
+    # 情報の表示に失敗してもジョブの本来の目的には影響しないため、
+    # 失敗しても続行します。
+    - name: Show runner info
+      if: inputs.show-runner-info == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        info="$(nix run --no-update-lock-file "$ACTION_PATH#fastfetch" -- --config "$ACTION_PATH/fastfetch.jsonc")"
+        printf '%s\n' "$info"
+        {
+          echo '<details><summary>Runner info</summary>'
+          echo
+          echo '```text'
+          printf '%s\n' "$info"
+          echo '```'
+          echo
+          echo '</details>'
+        } >> "$GITHUB_STEP_SUMMARY"
 
     # niks3-actionはデフォルトではGitHubのリリースアセットからniks3を取得しますが、
     # リリースアセットのサーバは度々ダウンするため、

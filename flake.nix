@@ -82,6 +82,11 @@
             inherit (pkgs)
               nix-fast-build
               ;
+            # action.ymlからランナーの情報を表示するために参照します。
+            # nixpkgsのパッケージなので大抵はcache.nixos.orgにヒットします。
+            inherit (pkgs)
+              fastfetch
+              ;
             # action.ymlから参照します。
             # GitHubのリリースアセットサーバは度々ダウンするため、
             # niks3-actionにリリースアセットをダウンロードさせずにNix経由で取得します。
