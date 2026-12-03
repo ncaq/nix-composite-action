@@ -8,6 +8,14 @@ on:
 
 permissions: {}
 
+# `shell`を指定しない`run`ステップは`bash -e {0}`で実行され、
+# パイプの途中のコマンドの失敗を見逃します。
+# `shell: bash`を明示すると`bash --noprofile --norc -eo pipefail {0}`で実行されるため、
+# ワークフローの全ての`run`ステップでパイプの失敗も止まるようにします。
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -34,16 +42,20 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/
-      # アクションはniks3-actionをセットアップする前にniks3をビルドするため、
+      # アクションはniks3-actionをセットアップする前にniks3とfastfetchをビルドするため、
       # その時点では`post-build-hook`が設定されておらず、
-      # niks3自身はキャッシュにpushされません。
-      # 後続のビルドでもローカルに既にあるniks3は再ビルドされないためフックは発火しません。
-      # アクションの利用者がniks3をキャッシュから取得できるように、
+      # これらはキャッシュにpushされません。
+      # 後続のビルドでもローカルに既にあるものは再ビルドされないためフックは発火しません。
+      # どちらもcache.nixos.orgには無いので、
+      # アクションの利用者がキャッシュから取得できるように、
       # このリポジトリのCIでだけ明示的にフックを呼び出してpushします。
+      # アクションの`Show runner info`ステップは失敗を無視しますが、
+      # ここでは`continue-on-error`なしでビルドするので、
+      # fastfetchのビルドがどれかのシステムで壊れれば失敗して気付けます。
       # フォークからのPRはアクションがpushをスキップするため、このステップもスキップします。
       # それ以外で`post-build-hook`が設定されていないのは設定漏れなので失敗させます。
-      - name: Push niks3 to cache
-        id: push-niks3
+      - name: Push action packages to cache
+        id: push-packages
         if: >-
           github.event_name != 'pull_request' ||
           github.event.pull_request.head.repo.full_name == github.repository
@@ -53,7 +65,9 @@ jobs:
             echo "::error::post-build-hook is not set although this job should push to the cache"
             exit 1
           fi
-          out="$(nix build --no-update-lock-file --no-link --print-out-paths '.#niks3')"
+          # アクションが取得する全ての出力をpushするため、
+          # `man`のような追加の出力も含めて空白区切りにします。
+          out="$(nix build --no-update-lock-file --no-link --print-out-paths '.#niks3' '.#fastfetch' | tr '\n' ' ')"
           OUT_PATHS="$out" "$hook"
           echo "out=$out" >> "$GITHUB_OUTPUT"
       - run: >-
@@ -63,28 +77,62 @@ jobs:
           --skip-cached
           --no-nom
       # フックはアップロードデーモンのキューに積むだけなので、
-      # niks3が実際にキャッシュに届いたことを検証します。
+      # pushしたパスが実際にキャッシュに届いたことを検証します。
       # デーモンはキューに積まれるとすぐにアップロードを始めますが、
       # 完了を待つのはジョブの最後のpostステップなので、
       # この時点ではまだ終わっていない可能性があります。
       # そのため届くまでしばらくリトライします。
       # Nixは存在しないという結果をキャッシュするため、
       # リトライが意味を持つように`narinfo-cache-negative-ttl`を0にします。
-      - name: Check niks3 is in cache
+      # `nix path-info`は1つでも存在しないパスがあると失敗します。
+      - name: Check action packages are in cache
         if: >-
           github.event_name != 'pull_request' ||
           github.event.pull_request.head.repo.full_name == github.repository
         env:
-          NIKS3_OUT: ${{ steps.push-niks3.outputs.out }}
+          PACKAGES_OUT: ${{ steps.push-packages.outputs.out }}
         run: |
+          read -ra paths <<< "$PACKAGES_OUT"
           for _ in {1..30}; do
-            if nix path-info --option narinfo-cache-negative-ttl 0 --store 'https://niks3-public.ncaq.net' "$NIKS3_OUT"; then
+            if nix path-info --option narinfo-cache-negative-ttl 0 --store 'https://niks3-public.ncaq.net' "${paths[@]}"; then
               exit 0
             fi
             sleep 10
           done
-          echo "::error::niks3 is not in the cache: $NIKS3_OUT"
+          echo "::error::action packages are not in the cache: $PACKAGES_OUT"
           exit 1
+
+  # アクションの`Show runner info`ステップは、
+  # 利用側のジョブを止めないように`continue-on-error`で失敗を無視します。
+  # そのためfastfetchの更新で設定が無効になっても、CIは成功のままになります。
+  # このリポジトリでだけ、設定でfastfetchを実行できることを検査します。
+  # fastfetchは不正なモジュール名を終了コード0のまま黙って飛ばすので、
+  # JSONで出力して各モジュールのエラーを調べます。
+  # GPUのようにランナーによっては取得できず、
+  # エラーになるのが正常なモジュールもあるため、
+  # 未知のモジュールのエラーだけを失敗にします。
+  fastfetch-config:
+    name: fastfetch-config
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read # リポジトリコンテンツの読み取り
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          # fastfetchをniks3-public.ncaq.netから取得するために、flakeの設定を受け入れます。
+          extra_nix_config: |
+            accept-flake-config = true
+      - name: Check fastfetch config
+        run: |
+          result="$(nix run --no-update-lock-file '.#fastfetch' -- --config fastfetch.jsonc --format json)"
+          if ! jq -e 'all(.[]; .error != "Unknown module type")' <<< "$result" > /dev/null; then
+            jq -r '.[] | select(.error == "Unknown module type") | "::error::unknown fastfetch module: \(.type)"' <<< "$result"
+            exit 1
+          fi
 
   # niks3-actionは自身が固定するniks3のバージョンを前提に`niks3-hook`の引数を組み立てます。
   # niks3はflake.nixで固定した上流のコミットから取得しているため、

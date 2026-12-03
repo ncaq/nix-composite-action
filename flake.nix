@@ -82,6 +82,18 @@
             inherit (pkgs)
               nix-fast-build
               ;
+            # action.ymlからランナーの情報を表示するために参照します。
+            # 利用側の全てのジョブで取得するため、クロージャを小さくします。
+            # nixpkgsの`fastfetch`は画像やGPUのAPIなどのライブラリを含めて約441MiBあり、
+            # それらを無効にした`minimal`でも補完スクリプトがpython3を参照して約214MiBあります。
+            # 補完は使わないので消して約49MiBにします。
+            # cache.nixos.orgには無いので、
+            # niks3と同じくこのリポジトリのCIがniks3-public.ncaq.netにpushしたものを取得します。
+            fastfetch = pkgs.fastfetch.minimal.overrideAttrs (old: {
+              postInstall = (old.postInstall or "") + ''
+                rm -r "$out/share/bash-completion" "$out/share/zsh" "$out/share/fish"
+              '';
+            });
             # action.ymlから参照します。
             # GitHubのリリースアセットサーバは度々ダウンするため、
             # niks3-actionにリリースアセットをダウンロードさせずにNix経由で取得します。

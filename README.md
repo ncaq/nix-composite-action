@@ -52,6 +52,7 @@ jobs:
 | Name                  | Description                                    | Required | Default                         |
 | --------------------- | ---------------------------------------------- | -------- | ------------------------------- |
 | `free-disk-space`     | Free disk space on GitHub-hosted Linux only    | No       | `false`                         |
+| `show-runner-info`    | Show runner hardware and OS info by fastfetch  | No       | `true`                          |
 | `extra-nix-config`    | Append nix.conf settings                       | No       | `""`                            |
 | `niks3-endpoint`      | niks3 server endpoint URL                      | No       | `https://niks3-public.ncaq.net` |
 | `niks3-drain-timeout` | Seconds to wait for the upload daemon to drain | No       | `3600`                          |
@@ -95,6 +96,32 @@ set so that `flake.nix` cache configurations are respected.
 Read-only substituters such as Cachix should be declared in `flake.nix`
 under `nixConfig.extra-substituters` instead of being configured by this action,
 which avoids the cachix-action daemon racing with niks3 over post-build-hook pushes.
+
+### Runner info
+
+GitHub-hosted runners are now provisioned not only from Azure but also from AWS,
+so the CPU and other hardware can differ between jobs even with the same label.
+To help compare run times and investigate failures,
+[fastfetch](https://github.com/fastfetch-cli/fastfetch) from this action's flake
+prints the runner's OS, host, BIOS, CPU, GPU, memory, and disk information.
+The host and BIOS lines are a clue to which cloud the runner came from.
+
+Since every job fetches fastfetch,
+the flake builds it from `fastfetch.minimal` of nixpkgs without the shell completions,
+which shrinks the closure from about 441 MiB to about 49 MiB.
+Like niks3, the build is not on `cache.nixos.org`
+and is substituted from `https://niks3-public.ncaq.net`,
+populated by the CI of this repository.
+
+The output is plain text without a logo or colors,
+so it reads the same in the web log viewer, downloaded raw logs, and `gh run view --log`.
+It is also added to the job summary inside a collapsed `<details>` block.
+Network information such as IP addresses,
+and the host name and user name of self-hosted runners, are not printed
+because logs of public repositories are readable by anyone.
+
+The step continues on error since it is informational only.
+Set `show-runner-info: false` to disable it.
 
 ### niks3
 
