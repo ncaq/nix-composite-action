@@ -86,6 +86,38 @@ jobs:
           echo "::error::niks3 is not in the cache: $NIKS3_OUT"
           exit 1
 
+  # アクションの`Show runner info`ステップは、
+  # 利用側のジョブを止めないように`continue-on-error`で失敗を無視します。
+  # そのためfastfetchの更新で設定が無効になっても、CIは成功のままになります。
+  # このリポジトリでだけ、設定でfastfetchを実行できることを検査します。
+  # fastfetchは不正なモジュール名を終了コード0のまま黙って飛ばすので、
+  # JSONで出力して各モジュールのエラーを調べます。
+  # GPUのようにランナーによっては取得できず、
+  # エラーになるのが正常なモジュールもあるため、
+  # 未知のモジュールのエラーだけを失敗にします。
+  fastfetch-config:
+    name: fastfetch-config
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read # リポジトリコンテンツの読み取り
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          # fastfetchをniks3-public.ncaq.netから取得するために、flakeの設定を受け入れます。
+          extra_nix_config: |
+            accept-flake-config = true
+      - name: Check fastfetch config
+        run: |
+          result="$(nix run --no-update-lock-file '.#fastfetch' -- --config fastfetch.jsonc --format json)"
+          if ! jq -e 'all(.[]; .error != "Unknown module type")' <<< "$result" > /dev/null; then
+            jq -r '.[] | select(.error == "Unknown module type") | "::error::unknown fastfetch module: \(.type)"' <<< "$result"
+            exit 1
+          fi
+
   # niks3-actionは自身が固定するniks3のバージョンを前提に`niks3-hook`の引数を組み立てます。
   # niks3はflake.nixで固定した上流のコミットから取得しているため、
   # niks3-actionとflake.nixのどちらか片方だけが更新されるとバージョンがずれます。
