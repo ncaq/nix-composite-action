@@ -8,6 +8,14 @@ on:
 
 permissions: {}
 
+# `shell`を指定しない`run`ステップは`bash -e {0}`で実行され、
+# パイプの途中のコマンドの失敗を見逃します。
+# `shell: bash`を明示すると`bash --noprofile --norc -eo pipefail {0}`で実行されるため、
+# ワークフローの全ての`run`ステップでパイプの失敗も止まるようにします。
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
