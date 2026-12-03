@@ -3,6 +3,8 @@
 // ロゴと色を出さずにプレーンなテキストだけを出力します。
 // 公開リポジトリのログは誰でも読めるため、
 // IPアドレスやDNSなどのネットワーク情報は出しません。
+// 同じ理由で、
+// セルフホストランナーのホスト名とアカウント名が載る`title`モジュールも使いません。
 {
   "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/master/doc/json_schema.json",
   "logo": "none",
@@ -10,7 +12,6 @@
     "pipe": true
   },
   "modules": [
-    "title",
     "os",
     "kernel",
     "uptime",

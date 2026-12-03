@@ -116,7 +116,8 @@ populated by the CI of this repository.
 The output is plain text without a logo or colors,
 so it reads the same in the web log viewer, downloaded raw logs, and `gh run view --log`.
 It is also added to the job summary inside a collapsed `<details>` block.
-Network information such as IP addresses is not printed
+Network information such as IP addresses,
+and the host name and user name of self-hosted runners, are not printed
 because logs of public repositories are readable by anyone.
 
 The step continues on error since it is informational only.
