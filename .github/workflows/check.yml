@@ -117,7 +117,9 @@ jobs:
       fail-fast: false
       matrix:
         os:
-          - ubuntu-26.04
+          # CPUのアーキテクチャに依存しないので、今は安定しているarmのランナーにします。
+          - ubuntu-26.04-arm
+          # OSによる違いを確かめるためにmacOSでも動かします。
           - macos-26
     runs-on: ${{ matrix.os }}
     permissions:
@@ -159,7 +161,8 @@ jobs:
   # 未知のモジュールのエラーだけを失敗にします。
   fastfetch-config:
     name: fastfetch-config
-    runs-on: ubuntu-26.04
+    # CPUのアーキテクチャに依存しないので、今は安定しているarmのランナーにします。
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read # リポジトリコンテンツの読み取り
     timeout-minutes: 15
@@ -188,7 +191,8 @@ jobs:
   # 両者のバージョンが一致することを検査します。
   niks3-version:
     name: niks3-version
-    runs-on: ubuntu-26.04
+    # CPUのアーキテクチャに依存しないので、今は安定しているarmのランナーにします。
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read # リポジトリコンテンツの読み取り
     timeout-minutes: 15
