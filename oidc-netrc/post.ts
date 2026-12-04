@@ -57,7 +57,7 @@ async function stopRefresher(): Promise<void> {
       warning(`could not stop the netrc refresher (pid ${pid}): ${errorMessage(err)}`);
     }
   }
-  await rm(pidPath, { force: true });
+  await rm(pidPath, { force: true } as const);
 }
 
 async function showRefresherLog(): Promise<void> {
@@ -79,9 +79,9 @@ async function showRefresherLog(): Promise<void> {
  */
 async function removeNetrcFiles(): Promise<void> {
   await Promise.all(
-    [getState("netrcPath"), getState("netrcBasePath")]
+    ([getState("netrcPath"), getState("netrcBasePath")] as const)
       .filter((file) => file !== "")
-      .map((file) => rm(file, { force: true })),
+      .map((file) => rm(file, { force: true } as const)),
   );
 }
 

@@ -169,7 +169,10 @@ describe("netrcContent", () => {
 describe("defaultUserConfFiles", () => {
   test("uses XDG directories", () => {
     expect(
-      defaultUserConfFiles({ XDG_CONFIG_HOME: "/c", XDG_CONFIG_DIRS: "/d1:/d2" }, "/home/u"),
+      defaultUserConfFiles(
+        { XDG_CONFIG_HOME: "/c", XDG_CONFIG_DIRS: "/d1:/d2" } as const,
+        "/home/u",
+      ),
     ).toBe("/c/nix/nix.conf:/d1/nix/nix.conf:/d2/nix/nix.conf");
   });
 
@@ -351,7 +354,7 @@ describe("readNetrcFile", () => {
   test.skipIf(process.getuid?.() === 0)("fails on an unreadable netrc", async () => {
     await withTempDir(async (dir) => {
       const file = path.join(dir, "netrc");
-      await writeFile(file, "machine a login b password c\n", { mode: 0o000 });
+      await writeFile(file, "machine a login b password c\n", { mode: 0o000 } as const);
       await expect(readNetrcFile(file)).rejects.toThrow(file);
     });
   });
@@ -364,10 +367,10 @@ describe("writeNetrc", () => {
         host: "cache.example.com",
         basePath: path.join(dir, "netrc-base"),
         netrcPath: path.join(dir, "netrc"),
-      };
+      } as const;
       await writeFile(files.basePath, "machine other login a password b\n");
       // 他のユーザが読める古いファイルがあっても、権限を絞って作り直します。
-      await writeFile(files.netrcPath, "old\n", { mode: 0o644 });
+      await writeFile(files.netrcPath, "old\n", { mode: 0o644 } as const);
 
       await writeNetrc(files, "first");
       await writeNetrc(files, "second");

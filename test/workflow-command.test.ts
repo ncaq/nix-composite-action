@@ -17,7 +17,7 @@ describe("escapeData", () => {
 
 describe("getInput", () => {
   test("reads the upper case variable keeping hyphens", () => {
-    expect(getInput("server-url", { "INPUT_SERVER-URL": " https://example.com \n" })).toBe(
+    expect(getInput("server-url", { "INPUT_SERVER-URL": " https://example.com \n" } as const)).toBe(
       "https://example.com",
     );
   });
@@ -29,7 +29,7 @@ describe("getInput", () => {
 
 describe("getState", () => {
   test("reads the STATE_ variable", () => {
-    expect(getState("daemonPid", { STATE_daemonPid: "123" })).toBe("123");
+    expect(getState("daemonPid", { STATE_daemonPid: "123" } as const)).toBe("123");
     expect(getState("daemonPid", {})).toBe("");
   });
 });
@@ -39,7 +39,7 @@ describe("appendFileCommand", () => {
     await withTempDir(async (dir) => {
       const file = path.join(dir, "state");
       await writeFile(file, "");
-      const env = { GITHUB_STATE: file };
+      const env = { GITHUB_STATE: file } as const;
       await appendFileCommand("GITHUB_STATE", "a", "1", env);
       await appendFileCommand("GITHUB_STATE", "b", "2", env);
       expect(await readFile(file, "utf8")).toBe("a=1\nb=2\n");
@@ -48,7 +48,7 @@ describe("appendFileCommand", () => {
 
   test("rejects a value with a newline", async () => {
     await withTempDir(async (dir) => {
-      const env = { GITHUB_STATE: path.join(dir, "state") };
+      const env = { GITHUB_STATE: path.join(dir, "state") } as const;
       await expect(appendFileCommand("GITHUB_STATE", "a", "1\n2", env)).rejects.toThrow("newline");
     });
   });

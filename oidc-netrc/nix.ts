@@ -7,13 +7,13 @@ import { getField } from "./netrc.ts";
 const execFileAsync = promisify(execFile);
 
 /** Nixのコマンド1回あたりのタイムアウトです。 */
-const nixCommandTimeoutMs = 30 * 1000;
+const nixCommandTimeoutMs = 30_000 as const;
 
 async function nix(args: readonly string[]): Promise<string> {
   const { stdout } = await execFileAsync("nix", args, {
     encoding: "utf8",
     timeout: nixCommandTimeoutMs,
-  });
+  } as const);
   return stdout;
 }
 
@@ -27,8 +27,8 @@ export async function nixConfigShow(name: string): Promise<string> {
  * `store`を省略するとnix-daemonのストアです。
  */
 export async function nixStoreInfo(store?: URL): Promise<unknown> {
-  const storeArgs = store == null ? [] : ["--store", store.href];
-  return JSON.parse(await nix(["store", "info", "--json", ...storeArgs]));
+  const storeArgs = store == null ? ([] as const) : (["--store", store.href] as const);
+  return JSON.parse(await nix(["store", "info", "--json", ...storeArgs] as const));
 }
 
 /**

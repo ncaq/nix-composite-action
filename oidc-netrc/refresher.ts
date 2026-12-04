@@ -12,16 +12,16 @@ import { info } from "./workflow-command.ts";
  * 更新処理として起動したことと、その設定を渡す環境変数です。
  * トークンを含むのでコマンドライン引数ではなく環境変数で渡します。
  */
-export const refresherEnv = "NIX_COMPOSITE_ACTION_NETRC_DAEMON";
+export const refresherEnv = "NIX_COMPOSITE_ACTION_NETRC_DAEMON" as const;
 /** 取り直しに失敗した時に再試行するまでの時間です。 */
-const retryIntervalMs = 10 * 1000;
+const retryIntervalMs = 10_000 as const;
 /**
  * トークンの発行元がクライアントのエラーを続けて返したら諦めて終了します。
  * ジョブが終わってリクエスト用のトークンが無効になった時に、
  * 何らかの理由でpost stepやランナーの後始末から漏れても、
  * いつまでも残り続けないようにするためです。
  */
-const maxClientErrors = 5;
+const maxClientErrors = 5 as const;
 
 /** 更新処理に渡す設定です。 */
 export interface RefresherConfig extends TokenRequest, NetrcFiles {
@@ -39,17 +39,16 @@ export interface RefresherConfig extends TokenRequest, NetrcFiles {
 type SerializedRefresherConfig = Omit<RefresherConfig, "requestUrl"> & { requestUrl: string };
 
 export function serializeRefresherConfig(config: RefresherConfig): string {
-  const serialized: SerializedRefresherConfig = {
+  return JSON.stringify({
     ...config,
     requestUrl: config.requestUrl.href,
-  };
-  return JSON.stringify(serialized);
+  } as const satisfies SerializedRefresherConfig);
 }
 
 export function parseRefresherConfig(json: string): RefresherConfig {
   // 自分自身が起動時に渡した値なので、形は検査しません。
   const serialized = JSON.parse(json) as SerializedRefresherConfig;
-  return { ...serialized, requestUrl: new URL(serialized.requestUrl) };
+  return { ...serialized, requestUrl: new URL(serialized.requestUrl) } as const;
 }
 
 /**
@@ -61,7 +60,8 @@ export function parseRefresherConfig(json: string): RefresherConfig {
 export async function startRefresher(logPath: string, config: RefresherConfig): Promise<number> {
   const log = await open(logPath, "a", 0o600);
   try {
-    const child = spawn(process.execPath, [path.join(import.meta.dirname, "index.ts")], {
+    // `stdio`は可変な配列の型を要求するので、このオブジェクトには`as const`を付けられません。
+    const child = spawn(process.execPath, [path.join(import.meta.dirname, "index.ts")] as const, {
       detached: true,
       stdio: ["ignore", log.fd, log.fd],
       env: { ...process.env, [refresherEnv]: serializeRefresherConfig(config) },
@@ -83,7 +83,7 @@ export async function startRefresher(logPath: string, config: RefresherConfig): 
  */
 export async function runRefresher(configJson: string): Promise<void> {
   const config = parseRefresherConfig(configJson);
-  await writeFile(config.pidPath, String(process.pid), { mode: 0o600 });
+  await writeFile(config.pidPath, String(process.pid), { mode: 0o600 } as const);
   scheduleRefresh(config, refreshDelay(config.expiresAt, Date.now()), 0);
 }
 
@@ -115,7 +115,7 @@ async function refresh(config: RefresherConfig, clientErrors: number): Promise<v
       // 終わった後に同じPIDが再利用されても止められないように、PIDファイルを先に消します。
       // 他の失敗は全てここで捕まえて再試行するので、自分から終了するのはこの経路だけです。
       log("giving up because the token endpoint keeps rejecting the request");
-      await rm(config.pidPath, { force: true });
+      await rm(config.pidPath, { force: true } as const);
       process.exitCode = 1;
       return;
     }

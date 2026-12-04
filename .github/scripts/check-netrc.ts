@@ -16,13 +16,13 @@ import { isTrustedNixClient, nixConfigShow, nixStoreInfo } from "../../oidc-netr
 import { info } from "../../oidc-netrc/workflow-command.ts";
 
 /** 書き直しを確かめる間隔です。 */
-const pollIntervalMs = 10 * 1000;
+const pollIntervalMs = 10_000 as const;
 /**
  * 書き直しを待つ回数です。
  * GitHubのOIDCトークンは約5分で切れて、その2分前に書き直されるので、
  * 約3分で書き直されるはずですが、余裕を持って10分待ちます。
  */
-const maxPolls = 60;
+const maxPolls = 60 as const;
 
 interface NetrcEntry {
   host: string;
@@ -47,7 +47,7 @@ async function readFirstEntry(netrcPath: string): Promise<NetrcEntry> {
     // トークンを含むので行の中身は出しません。
     throw new Error(`unexpected first entry of ${netrcPath}`);
   }
-  return { host, token };
+  return { host, token } as const;
 }
 
 /** Nixがアクションの書いたnetrcを使うように設定されていることを確かめて、そのパスを返します。 */

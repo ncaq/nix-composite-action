@@ -47,7 +47,7 @@ function parseServerUrl(value: string): URL {
   try {
     return new URL(value);
   } catch (err) {
-    throw new Error(`input 'server-url' must be a URL, got '${value}'`, { cause: err });
+    throw new Error(`input 'server-url' must be a URL, got '${value}'`, { cause: err } as const);
   }
 }
 
@@ -126,7 +126,7 @@ function tokenRequestFromEnv(
     );
     return undefined;
   }
-  return { requestUrl: new URL(requestUrl), requestToken, audience };
+  return { requestUrl: new URL(requestUrl), requestToken, audience } as const;
 }
 
 /**
@@ -173,12 +173,12 @@ async function readExistingNetrc(): Promise<string> {
  * `netrc-file`は1つしか指定できないので、元の認証情報を失わないように引き継ぐためです。
  */
 async function prepareNetrcFiles(workDir: string, substituter: URL): Promise<NetrcFiles> {
-  await mkdir(workDir, { recursive: true, mode: 0o700 });
-  const files: NetrcFiles = {
+  await mkdir(workDir, { recursive: true, mode: 0o700 } as const);
+  const files = {
     host: substituter.hostname,
     basePath: path.join(workDir, "netrc-base"),
     netrcPath: path.join(workDir, "netrc"),
-  };
+  } as const satisfies NetrcFiles;
   // 途中で失敗してもpost stepで後始末できるように、書く前に場所を記録します。
   await saveState("netrcPath", files.netrcPath);
   await saveState("netrcBasePath", files.basePath);
@@ -291,7 +291,12 @@ export async function setup(): Promise<void> {
   await writeNixConf(workDir, files.netrcPath);
   const logPath = path.join(workDir, "daemon.log");
   const pidPath = path.join(workDir, "daemon.pid");
-  const pid = await startRefresher(logPath, { ...tokenRequest, ...files, expiresAt, pidPath });
+  const pid = await startRefresher(logPath, {
+    ...tokenRequest,
+    ...files,
+    expiresAt,
+    pidPath,
+  } as const);
   await saveState("daemonPid", String(pid));
   await saveState("daemonPidPath", pidPath);
   await saveState("daemonLog", logPath);

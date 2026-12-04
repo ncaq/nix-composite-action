@@ -20,14 +20,14 @@ export const githubIssuer = new URL("https://token.actions.githubusercontent.com
  * サーバに届いた時には期限切れになっているかもしれません。
  * 取り直しに失敗しても再試行する時間を残すため、余裕を持って取り直します。
  */
-export const refreshMarginMs = 120 * 1000;
+export const refreshMarginMs = 120_000 as const;
 /**
  * 取り直しの間隔の下限です。
  * 有効期間が想定より短いトークンでもサーバを叩き続けないようにします。
  */
-export const minRefreshIntervalMs = 10 * 1000;
+export const minRefreshIntervalMs = 10_000 as const;
 /** HTTPリクエスト1回あたりのタイムアウトです。 */
-const requestTimeoutMs = 30 * 1000;
+const requestTimeoutMs = 30_000 as const;
 
 export class HttpError extends Error {
   readonly status: number;
@@ -91,7 +91,7 @@ export interface CacheConfig {
 }
 
 async function fetchCacheConfigOnce(url: URL): Promise<unknown> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(requestTimeoutMs) });
+  const res = await fetch(url, { signal: AbortSignal.timeout(requestTimeoutMs) } as const);
   if (!res.ok) {
     await res.body?.cancel();
     throw new HttpError(url, res.status);
@@ -110,7 +110,7 @@ function parseCacheConfig(body: unknown): CacheConfig {
     substituterUrl:
       substituterUrl == null || substituterUrl === "" ? undefined : new URL(substituterUrl),
     oidcAudience: getString(body, "oidc_audience"),
-  };
+  } as const;
 }
 
 /**
@@ -128,9 +128,9 @@ export async function fetchCacheConfig(
   try {
     return parseCacheConfig(await retry(() => fetchCacheConfigOnce(url), retries, retryBaseMs));
   } catch (err) {
-    throw new Error(`could not fetch cache-config from ${serverUrl}: ${errorMessage(err)}`, {
+    throw new Error(`could not fetch cache-config from ${serverUrl.href}: ${errorMessage(err)}`, {
       cause: err,
-    });
+    } as const);
   }
 }
 
@@ -164,14 +164,14 @@ export function untrustedSubstituterReason(server: URL, substituter: URL): strin
 export async function probe(substituter: URL, token?: string): Promise<number> {
   // 末尾に`/`が無いと、相対URLの解決で最後のパスの要素が置き換わってしまいます。
   const base = substituter.href.endsWith("/") ? substituter.href : `${substituter.href}/`;
-  const headers: Record<string, string> =
+  const headers =
     token == null
-      ? {}
-      : { Authorization: `Basic ${Buffer.from(`nix:${token}`).toString("base64")}` };
+      ? ({} as const)
+      : ({ Authorization: `Basic ${Buffer.from(`nix:${token}`).toString("base64")}` } as const);
   const res = await fetch(new URL("nix-cache-info", base), {
     headers,
     signal: AbortSignal.timeout(requestTimeoutMs),
-  });
+  } as const);
   await res.body?.cancel();
   return res.status;
 }
@@ -242,7 +242,7 @@ async function fetchTokenOnce(request: TokenRequest): Promise<IdToken> {
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${request.requestToken}` },
     signal: AbortSignal.timeout(requestTimeoutMs),
-  });
+  } as const);
   if (!res.ok) {
     await res.body?.cancel();
     throw new HttpError(url, res.status);
@@ -252,7 +252,7 @@ async function fetchTokenOnce(request: TokenRequest): Promise<IdToken> {
   if (token == null) {
     throw new Error("the OIDC token endpoint returned no token");
   }
-  return { token, expiresAt: decodeTokenExpiry(token) };
+  return { token, expiresAt: decodeTokenExpiry(token) } as const;
 }
 
 /** 次にトークンを取り直すまでの時間です。 */
@@ -299,7 +299,7 @@ export async function readNetrcFile(file: string): Promise<string> {
       `could not read the existing netrc ${file} to carry over its credentials ` +
         `(${errorMessage(err)}); ` +
         "make it readable by the runner user, or set `netrc-file` to a readable file",
-      { cause: err },
+      { cause: err } as const,
     );
   }
 }
@@ -309,8 +309,8 @@ export async function readNetrcFile(file: string): Promise<string> {
  * 同じ名前の古いファイルが残っていると作成時の権限が効かないので、先に消します。
  */
 export async function writeFileExclusive(file: string, content: string): Promise<void> {
-  await rm(file, { force: true });
-  await writeFile(file, content, { mode: 0o600, flag: "wx" });
+  await rm(file, { force: true } as const);
+  await writeFile(file, content, { mode: 0o600, flag: "wx" } as const);
 }
 
 /**
@@ -329,5 +329,5 @@ export async function writeNetrc(files: NetrcFiles, token: string): Promise<void
 export function defaultUserConfFiles(env: NodeJS.ProcessEnv, home: string): string {
   const configHome = env["XDG_CONFIG_HOME"] ?? path.join(home, ".config");
   const dirs = (env["XDG_CONFIG_DIRS"] ?? "/etc/xdg").split(":");
-  return [configHome, ...dirs].map((dir) => path.join(dir, "nix", "nix.conf")).join(":");
+  return ([configHome, ...dirs] as const).map((dir) => path.join(dir, "nix", "nix.conf")).join(":");
 }
