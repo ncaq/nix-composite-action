@@ -7,6 +7,7 @@ import * as path from "node:path";
 import process from "node:process";
 import type { CacheConfig, IdToken, NetrcFiles, TokenRequest } from "./netrc.ts";
 import {
+  basicCredential,
   classifyAnonymousRead,
   defaultUserConfFiles,
   errorMessage,
@@ -21,7 +22,14 @@ import {
 } from "./netrc.ts";
 import { isTrustedNixClient, nixConfigShow } from "./nix.ts";
 import { startRefresher } from "./refresher.ts";
-import { exportVariable, getInput, info, saveState, warning } from "./workflow-command.ts";
+import {
+  exportVariable,
+  getInput,
+  info,
+  saveState,
+  setSecret,
+  warning,
+} from "./workflow-command.ts";
 
 /**
  * 入力`mode`の値です。
@@ -277,6 +285,11 @@ export async function setup(): Promise<void> {
     return;
   }
   const { token, expiresAt } = idToken;
+  // 後続のステップでnetrcの中身や、
+  // curlの詳細なログのBasic認証の値がログに出ても、トークンが平文で残らないようにします。
+  // 更新処理は出力をログファイルに向けているので、書き直したトークンはここでしか伏せられません。
+  setSecret(token);
+  setSecret(basicCredential(token));
 
   const workDir = path.join(
     process.env["RUNNER_TEMP"] ?? os.tmpdir(),

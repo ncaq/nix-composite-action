@@ -33,6 +33,11 @@ export function warning(message: string): void {
   issueCommand(`::warning::${escapeData(message)}`);
 }
 
+/** 以降のログで`secret`を伏せるようにランナーへ伝えます。 */
+export function setSecret(secret: string): void {
+  issueCommand(`::add-mask::${escapeData(secret)}`);
+}
+
 /** エラーを出力して、ステップを失敗させます。 */
 export function setFailed(message: string): void {
   issueCommand(`::error::${escapeData(message)}`);

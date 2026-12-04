@@ -4,6 +4,7 @@ import * as path from "node:path";
 import process from "node:process";
 import { describe, expect, test } from "vitest";
 import {
+  basicCredential,
   classifyAnonymousRead,
   decodeTokenExpiry,
   decodeTokenPayload,
@@ -266,6 +267,7 @@ describe("probe", () => {
         expect(server.requests.at(1)?.headers.authorization).toBe(
           `Basic ${Buffer.from("nix:jwt").toString("base64")}`,
         );
+        expect(basicCredential("jwt")).toBe(Buffer.from("nix:jwt").toString("base64"));
       },
     );
   });

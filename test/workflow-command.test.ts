@@ -9,6 +9,7 @@ import {
   getState,
   group,
   info,
+  setSecret,
 } from "../oidc-netrc/workflow-command.ts";
 import { withTempDir } from "./helper.ts";
 
@@ -39,6 +40,12 @@ describe("info", () => {
       info("https://cache.example.com/\n::stop-commands::x\r\n::warning::y");
     });
     expect(output).toBe("https://cache.example.com/\\n::stop-commands::x\\r\\n::warning::y\n");
+  });
+});
+
+describe("setSecret", () => {
+  test("masks the secret in the later logs", () => {
+    expect(captureStdout(() => setSecret("a%b"))).toBe("::add-mask::a%25b\n");
   });
 });
 

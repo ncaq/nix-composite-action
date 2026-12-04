@@ -158,6 +158,14 @@ export function untrustedSubstituterReason(server: URL, substituter: URL): strin
 }
 
 /**
+ * NixがnetrcからBasic認証で送る値です。
+ * niks3はユーザ名を無視して、パスワードをトークンとして扱います。
+ */
+export function basicCredential(token: string): string {
+  return Buffer.from(`nix:${token}`).toString("base64");
+}
+
+/**
  * substituterの`nix-cache-info`を読んでHTTPのステータスを返します。
  * トークンを渡せばNixがnetrcから送るのと同じBasic認証で読みます。
  */
@@ -165,9 +173,7 @@ export async function probe(substituter: URL, token?: string): Promise<number> {
   // 末尾に`/`が無いと、相対URLの解決で最後のパスの要素が置き換わってしまいます。
   const base = substituter.href.endsWith("/") ? substituter.href : `${substituter.href}/`;
   const headers =
-    token == null
-      ? ({} as const)
-      : ({ Authorization: `Basic ${Buffer.from(`nix:${token}`).toString("base64")}` } as const);
+    token == null ? ({} as const) : ({ Authorization: `Basic ${basicCredential(token)}` } as const);
   const res = await fetch(new URL("nix-cache-info", base), {
     headers,
     signal: AbortSignal.timeout(requestTimeoutMs),
