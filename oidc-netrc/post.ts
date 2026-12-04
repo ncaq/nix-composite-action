@@ -6,20 +6,58 @@
 
 import { readFile, rm } from "node:fs/promises";
 import process from "node:process";
-import { errorMessage } from "./netrc.ts";
+import { errorMessage, hasErrorCode } from "./netrc.ts";
 import { getState, group, info, warning } from "./workflow-command.ts";
 
-function stopRefresher(): void {
+/**
+ * 更新処理のPIDファイルに書かれたPIDを返します。
+ * PIDファイルが無ければ、更新処理は既に終了しています。
+ */
+async function readRefresherPid(pidPath: string): Promise<number | undefined> {
+  try {
+    return Number.parseInt(await readFile(pidPath, "utf8"), 10);
+  } catch (err) {
+    if (hasErrorCode(err, "ENOENT")) {
+      return undefined;
+    }
+    throw err;
+  }
+}
+
+/**
+ * 更新処理を止めます。
+ * 更新処理が先に終了していると、保存したPIDは無関係なプロセスに再利用されているかもしれません。
+ * 更新処理は動いている間だけPIDファイルを置くので、
+ * PIDファイルがあり、中身が保存したPIDと一致する時だけシグナルを送ります。
+ */
+async function stopRefresher(): Promise<void> {
   const pid = Number.parseInt(getState("daemonPid"), 10);
-  if (!(pid > 0)) {
+  const pidPath = getState("daemonPidPath");
+  if (!(pid > 0) || pidPath === "") {
+    return;
+  }
+  const runningPid = await readRefresherPid(pidPath);
+  if (runningPid == null) {
+    info(`the netrc refresher (pid ${pid}) had already exited`);
+    return;
+  }
+  if (runningPid !== pid) {
+    warning(
+      `not stopping the netrc refresher because its pid file has ${runningPid} instead of ${pid}`,
+    );
     return;
   }
   try {
     process.kill(pid, "SIGTERM");
     info(`stopped the netrc refresher (pid ${pid})`);
-  } catch {
-    warning(`the netrc refresher (pid ${pid}) had already exited`);
+  } catch (err) {
+    if (hasErrorCode(err, "ESRCH")) {
+      info(`the netrc refresher (pid ${pid}) had already exited`);
+    } else {
+      warning(`could not stop the netrc refresher (pid ${pid}): ${errorMessage(err)}`);
+    }
   }
+  await rm(pidPath, { force: true });
 }
 
 async function showRefresherLog(): Promise<void> {
@@ -48,7 +86,7 @@ async function removeNetrcFiles(): Promise<void> {
 }
 
 export async function post(): Promise<void> {
-  stopRefresher();
+  await stopRefresher();
   await showRefresherLog();
   await removeNetrcFiles();
 }

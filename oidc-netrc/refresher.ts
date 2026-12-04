@@ -1,7 +1,7 @@
 // トークンが切れる前にnetrcを書き直し続けるバックグラウンドの処理です。
 
 import { spawn } from "node:child_process";
-import { open } from "node:fs/promises";
+import { open, rm, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import process from "node:process";
 import type { NetrcFiles, TokenRequest } from "./netrc.ts";
@@ -27,6 +27,12 @@ const maxClientErrors = 5;
 export interface RefresherConfig extends TokenRequest, NetrcFiles {
   /** 最初に書いたトークンの期限です。 */
   expiresAt: number;
+  /**
+   * 更新処理が動いている間だけ存在する、自分のPIDを書いたファイルです。
+   * 更新処理が先に終了した後で、
+   * post stepが再利用されたPIDの無関係なプロセスを止めないようにするためのものです。
+   */
+  pidPath: string;
 }
 
 /**
@@ -54,10 +60,14 @@ export async function startRefresher(logPath: string, config: RefresherConfig): 
   }
 }
 
-/** 更新処理として起動された時に、`refresherEnv`の値を受け取って書き直しを始めます。 */
-export function runRefresher(configJson: string): void {
+/**
+ * 更新処理として起動された時に、`refresherEnv`の値を受け取って書き直しを始めます。
+ * 動いている間はPIDファイルを置いておきます。
+ */
+export async function runRefresher(configJson: string): Promise<void> {
   // 自分自身が起動時に渡した値なので、検査せずにそのまま使います。
   const config = JSON.parse(configJson) as RefresherConfig;
+  await writeFile(config.pidPath, String(process.pid), { mode: 0o600 });
   scheduleRefresh(config, refreshDelay(config.expiresAt, Date.now()), 0);
 }
 
@@ -86,7 +96,10 @@ async function refresh(config: RefresherConfig, clientErrors: number): Promise<v
     const errors = isClientError(err) ? clientErrors + 1 : clientErrors;
     if (errors >= maxClientErrors) {
       // 次を予約しなければタイマーが無くなってプロセスが終わります。
+      // 終わった後に同じPIDが再利用されても止められないように、PIDファイルを先に消します。
+      // 他の失敗は全てここで捕まえて再試行するので、自分から終了するのはこの経路だけです。
       log("giving up because the token endpoint keeps rejecting the request");
+      await rm(config.pidPath, { force: true });
       process.exitCode = 1;
       return;
     }

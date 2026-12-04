@@ -76,6 +76,11 @@ export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Node.jsのシステムエラーの`code`が`code`であるかを判定します。 */
+export function hasErrorCode(err: unknown, code: string): boolean {
+  return getField(err, "code") === code;
+}
+
 export interface CacheConfig {
   substituterUrl: string | undefined;
   oidcAudience: string | undefined;
@@ -276,7 +281,7 @@ export async function readNetrcFile(file: string): Promise<string> {
   try {
     return await readFile(file, "utf8");
   } catch (err) {
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+    if (hasErrorCode(err, "ENOENT")) {
       return "";
     }
     throw new Error(

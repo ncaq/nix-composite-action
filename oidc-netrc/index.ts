@@ -34,7 +34,7 @@ const refresherConfig = process.env[refresherEnv];
 if (refresherConfig != null && refresherConfig !== "") {
   // 更新処理から起動する子プロセスに引き継がないように消します。
   delete process.env[refresherEnv];
-  runRefresher(refresherConfig);
+  await runRefresher(refresherConfig);
 } else if (getState("isPost") === "true") {
   await post().catch((err: unknown) => {
     // post stepの失敗でジョブを落とす必要は無いので警告に留めます。

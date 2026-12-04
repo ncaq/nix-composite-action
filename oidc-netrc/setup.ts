@@ -281,7 +281,9 @@ export async function setup(): Promise<void> {
 
   await writeNixConf(workDir, files.netrcPath);
   const logPath = path.join(workDir, "daemon.log");
-  const pid = await startRefresher(logPath, { ...tokenRequest, ...files, expiresAt });
+  const pidPath = path.join(workDir, "daemon.pid");
+  const pid = await startRefresher(logPath, { ...tokenRequest, ...files, expiresAt, pidPath });
   await saveState("daemonPid", String(pid));
+  await saveState("daemonPidPath", pidPath);
   await saveState("daemonLog", logPath);
 }
