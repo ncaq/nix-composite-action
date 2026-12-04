@@ -30,12 +30,7 @@ async function readRefresherPid(pidPath: string): Promise<number | undefined> {
  * 更新処理は動いている間だけPIDファイルを置くので、
  * PIDファイルがあり、中身が保存したPIDと一致する時だけシグナルを送ります。
  */
-async function stopRefresher(): Promise<void> {
-  const pid = Number.parseInt(getState("daemonPid"), 10);
-  const pidPath = getState("daemonPidPath");
-  if (!(pid > 0) || pidPath === "") {
-    return;
-  }
+export async function stopRefresher(pid: number, pidPath: string): Promise<void> {
   const runningPid = await readRefresherPid(pidPath);
   if (runningPid == null) {
     info(`the netrc refresher (pid ${pid}) had already exited`);
@@ -86,7 +81,12 @@ async function removeNetrcFiles(): Promise<void> {
 }
 
 export async function post(): Promise<void> {
-  await stopRefresher();
+  const pid = Number.parseInt(getState("daemonPid"), 10);
+  const pidPath = getState("daemonPidPath");
+  // 更新処理を起動する前に失敗した時は、止めるものがありません。
+  if (pid > 0 && pidPath !== "") {
+    await stopRefresher(pid, pidPath);
+  }
   await showRefresherLog();
   await removeNetrcFiles();
 }
