@@ -1,13 +1,13 @@
-import * as fs from "node:fs";
-import * as os from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
   appendFileCommand,
   escapeData,
   getInput,
   getState,
 } from "../oidc-netrc/workflow-command.ts";
+import { withTempDir } from "./helper.ts";
 
 describe("escapeData", () => {
   test("escapes characters that end a workflow command", () => {
@@ -35,35 +35,27 @@ describe("getState", () => {
 });
 
 describe("appendFileCommand", () => {
-  let dir: string;
-
-  beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "workflow-command-test-"));
+  test("appends name=value lines", async () => {
+    await withTempDir(async (dir) => {
+      const file = path.join(dir, "state");
+      await writeFile(file, "");
+      const env = { GITHUB_STATE: file };
+      await appendFileCommand("GITHUB_STATE", "a", "1", env);
+      await appendFileCommand("GITHUB_STATE", "b", "2", env);
+      expect(await readFile(file, "utf8")).toBe("a=1\nb=2\n");
+    });
   });
 
-  afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+  test("rejects a value with a newline", async () => {
+    await withTempDir(async (dir) => {
+      const env = { GITHUB_STATE: path.join(dir, "state") };
+      await expect(appendFileCommand("GITHUB_STATE", "a", "1\n2", env)).rejects.toThrow("newline");
+    });
   });
 
-  test("appends name=value lines", () => {
-    const file = path.join(dir, "state");
-    fs.writeFileSync(file, "");
-    const env = { GITHUB_STATE: file };
-    appendFileCommand("GITHUB_STATE", "a", "1", env);
-    appendFileCommand("GITHUB_STATE", "b", "2", env);
-    expect(fs.readFileSync(file, "utf8")).toBe("a=1\nb=2\n");
-  });
-
-  test("rejects a value with a newline", () => {
-    const file = path.join(dir, "state");
-    expect(() => {
-      appendFileCommand("GITHUB_STATE", "a", "1\n2", { GITHUB_STATE: file });
-    }).toThrow("newline");
-  });
-
-  test("fails without the file command variable", () => {
-    expect(() => {
-      appendFileCommand("GITHUB_STATE", "a", "1", {});
-    }).toThrow("GITHUB_STATE is not set");
+  test("fails without the file command variable", async () => {
+    await expect(appendFileCommand("GITHUB_STATE", "a", "1", {})).rejects.toThrow(
+      "GITHUB_STATE is not set",
+    );
   });
 });

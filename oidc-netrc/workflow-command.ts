@@ -5,7 +5,7 @@
 // 使う機能はわずかなので、
 // バンドルせずにランナーのNode.jsで直接実行できるように、ここで直接書きます。
 
-import * as fs from "node:fs";
+import { appendFile } from "node:fs/promises";
 import process from "node:process";
 
 /** ワークフローコマンドの値に含められない文字をエスケープします。 */
@@ -27,26 +27,23 @@ export function setFailed(message: string): void {
   process.exitCode = 1;
 }
 
-/** ログの折り畳み表示の中で`f`を実行します。 */
-export function group(title: string, f: () => void): void {
+/** ログの折り畳み表示の中に`content`を出力します。 */
+export function group(title: string, content: string): void {
   info(`::group::${escapeData(title)}`);
-  try {
-    f();
-  } finally {
-    info("::endgroup::");
-  }
+  process.stdout.write(content);
+  info("::endgroup::");
 }
 
 /**
  * `GITHUB_ENV`や`GITHUB_STATE`のようなファイルコマンドに1行の値を追記します。
  * 改行を含む値は区切り文字を使う別の書式が必要なので受け付けません。
  */
-export function appendFileCommand(
+export async function appendFileCommand(
   envName: string,
   name: string,
   value: string,
   env: NodeJS.ProcessEnv = process.env,
-): void {
+): Promise<void> {
   const file = env[envName];
   if (file == null || file === "") {
     throw new Error(`${envName} is not set`);
@@ -54,17 +51,17 @@ export function appendFileCommand(
   if (/[\r\n]/.test(value)) {
     throw new Error(`value of ${name} must not contain a newline`);
   }
-  fs.appendFileSync(file, `${name}=${value}\n`);
+  await appendFile(file, `${name}=${value}\n`);
 }
 
 /** 後続のステップに環境変数を設定します。 */
-export function exportVariable(name: string, value: string): void {
-  appendFileCommand("GITHUB_ENV", name, value);
+export async function exportVariable(name: string, value: string): Promise<void> {
+  await appendFileCommand("GITHUB_ENV", name, value);
 }
 
 /** post stepに`STATE_`付きの環境変数として渡す値を保存します。 */
-export function saveState(name: string, value: string): void {
-  appendFileCommand("GITHUB_STATE", name, value);
+export async function saveState(name: string, value: string): Promise<void> {
+  await appendFileCommand("GITHUB_STATE", name, value);
 }
 
 export function getState(name: string, env: NodeJS.ProcessEnv = process.env): string {

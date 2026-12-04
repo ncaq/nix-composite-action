@@ -1,10 +1,7 @@
 import { Buffer } from "node:buffer";
-import * as fs from "node:fs";
-import * as http from "node:http";
-import type { AddressInfo } from "node:net";
-import * as os from "node:os";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
   decodeTokenExpiry,
   decodeTokenPayload,
@@ -18,46 +15,17 @@ import {
   probe,
   refreshDelay,
   refreshMarginMs,
+  retry,
   writeNetrc,
 } from "../oidc-netrc/netrc.ts";
-
-/** 署名は検査しないので、ペイロードだけ意味のあるJWTを作ります。 */
-function makeJwt(payload: object): string {
-  const encode = (value: object): string =>
-    Buffer.from(JSON.stringify(value)).toString("base64url");
-  return `${encode({ alg: "none" })}.${encode(payload)}.signature`;
-}
-
-interface Server {
-  url: string;
-  requests: http.IncomingMessage[];
-  close: () => Promise<void>;
-}
-
-/** テスト用のHTTPサーバを立てます。受けたリクエストを記録します。 */
-async function startServer(
-  handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
-): Promise<Server> {
-  const requests: http.IncomingMessage[] = [];
-  const server = http.createServer((req, res) => {
-    requests.push(req);
-    handler(req, res);
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  return {
-    url: `http://127.0.0.1:${port}`,
-    requests,
-    close: () =>
-      new Promise<void>((resolve, reject) =>
-        server.close((err) => (err == null ? resolve() : reject(err))),
-      ),
-  };
-}
-
-function requestUrl(server: Server, index: number): URL {
-  return new URL(server.requests.at(index)?.url ?? "", server.url);
-}
+import {
+  makeJwt,
+  requestUrl,
+  respondJson,
+  respondStatus,
+  withServer,
+  withTempDir,
+} from "./helper.ts";
 
 describe("isClientError", () => {
   test("4xx except 429 is a client error", () => {
@@ -67,6 +35,46 @@ describe("isClientError", () => {
     expect(isClientError(new HttpError(url, 429))).toBe(false);
     expect(isClientError(new HttpError(url, 503))).toBe(false);
     expect(isClientError(new Error("network"))).toBe(false);
+  });
+});
+
+describe("retry", () => {
+  const url = new URL("https://example.com/");
+
+  /** 先頭から順に結果を返し、呼ばれた回数を数える関数を作ります。 */
+  function sequence(results: readonly (number | Error)[]): {
+    f: () => Promise<number>;
+    calls: () => number;
+  } {
+    const called: number[] = [];
+    return {
+      f: () => {
+        const result = results.at(called.length);
+        called.push(called.length);
+        return result instanceof Error || result == null
+          ? Promise.reject(result ?? new Error("no more results"))
+          : Promise.resolve(result);
+      },
+      calls: () => called.length,
+    };
+  }
+
+  test("retries transient errors", async () => {
+    const { f, calls } = sequence([new HttpError(url, 503), new Error("network"), 42]);
+    expect(await retry(f, 3, 1)).toBe(42);
+    expect(calls()).toBe(3);
+  });
+
+  test("gives up after the retries", async () => {
+    const { f, calls } = sequence([new HttpError(url, 503), new HttpError(url, 502)]);
+    await expect(retry(f, 1, 1)).rejects.toMatchObject({ status: 502 });
+    expect(calls()).toBe(2);
+  });
+
+  test("does not retry client errors", async () => {
+    const { f, calls } = sequence([new HttpError(url, 403), 42]);
+    await expect(retry(f, 3, 1)).rejects.toMatchObject({ status: 403 });
+    expect(calls()).toBe(1);
   });
 });
 
@@ -128,134 +136,141 @@ describe("defaultUserConfFiles", () => {
   });
 });
 
-describe("with a server", () => {
-  let server: Server | undefined;
-
-  afterEach(async () => {
-    await server?.close();
-    server = undefined;
-  });
-
-  test("fetchToken sends the request token and the audience", async () => {
+describe("fetchToken", () => {
+  test("sends the request token and the audience", async () => {
     const token = makeJwt({ exp: 1700000000 });
-    server = await startServer((_req, res) => {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ value: token }));
-    });
-    const result = await fetchToken({
-      requestUrl: `${server.url}/token?api-version=2.0`,
-      requestToken: "request-token",
-      audience: "https://cache.example.com",
-    });
-    expect(result).toEqual({ token, expiresAt: 1700000000 * 1000 });
-    expect(server.requests.at(0)?.headers.authorization).toBe("Bearer request-token");
-    const url = requestUrl(server, 0);
-    expect(url.searchParams.get("api-version")).toBe("2.0");
-    expect(url.searchParams.get("audience")).toBe("https://cache.example.com");
-  });
-
-  test("fetchToken throws HttpError on failure", async () => {
-    server = await startServer((_req, res) => {
-      res.writeHead(403);
-      res.end();
-    });
-    const promise = fetchToken({
-      requestUrl: `${server.url}/token`,
-      requestToken: "request-token",
-      audience: "a",
-    });
-    await expect(promise).rejects.toBeInstanceOf(HttpError);
-    await expect(promise).rejects.toMatchObject({ status: 403 });
-  });
-
-  test("probe sends the token as the password of Basic auth", async () => {
-    server = await startServer((req, res) => {
-      res.writeHead(req.headers.authorization == null ? 401 : 200);
-      res.end();
-    });
-    expect(await probe(server.url)).toBe(401);
-    expect(await probe(`${server.url}/`, "jwt")).toBe(200);
-    expect(server.requests.map((req) => req.url)).toEqual(["/nix-cache-info", "/nix-cache-info"]);
-    expect(server.requests.at(1)?.headers.authorization).toBe(
-      `Basic ${Buffer.from("nix:jwt").toString("base64")}`,
+    await withServer(
+      (_req, res) => {
+        respondJson(res, { value: token });
+      },
+      async (server) => {
+        const result = await fetchToken({
+          requestUrl: `${server.url}/token?api-version=2.0`,
+          requestToken: "request-token",
+          audience: "https://cache.example.com",
+        });
+        expect(result).toEqual({ token, expiresAt: 1700000000 * 1000 });
+        expect(server.requests.at(0)?.headers.authorization).toBe("Bearer request-token");
+        const url = requestUrl(server, 0);
+        expect(url.searchParams.get("api-version")).toBe("2.0");
+        expect(url.searchParams.get("audience")).toBe("https://cache.example.com");
+      },
     );
   });
 
-  test("fetchCacheConfig reads the substituter and the audience", async () => {
-    server = await startServer((_req, res) => {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(
-        JSON.stringify({
+  test("throws HttpError on failure", async () => {
+    await withServer(
+      (_req, res) => {
+        respondStatus(res, 403);
+      },
+      async (server) => {
+        const promise = fetchToken({
+          requestUrl: `${server.url}/token`,
+          requestToken: "request-token",
+          audience: "a",
+        });
+        await expect(promise).rejects.toBeInstanceOf(HttpError);
+        await expect(promise).rejects.toMatchObject({ status: 403 });
+      },
+    );
+  });
+});
+
+describe("probe", () => {
+  test("sends the token as the password of Basic auth", async () => {
+    await withServer(
+      (req, res) => {
+        respondStatus(res, req.headers.authorization == null ? 401 : 200);
+      },
+      async (server) => {
+        expect(await probe(server.url)).toBe(401);
+        expect(await probe(`${server.url}/`, "jwt")).toBe(200);
+        expect(server.requests.map((req) => req.url)).toEqual([
+          "/nix-cache-info",
+          "/nix-cache-info",
+        ]);
+        expect(server.requests.at(1)?.headers.authorization).toBe(
+          `Basic ${Buffer.from("nix:jwt").toString("base64")}`,
+        );
+      },
+    );
+  });
+});
+
+describe("fetchCacheConfig", () => {
+  test("reads the substituter and the audience", async () => {
+    await withServer(
+      (_req, res) => {
+        respondJson(res, {
           substituter_url: "https://cache.example.com",
           public_keys: [],
           oidc_audience: "https://cache.example.com",
-        }),
-      );
-    });
-    expect(await fetchCacheConfig(server.url)).toEqual({
-      substituterUrl: "https://cache.example.com",
-      oidcAudience: "https://cache.example.com",
-    });
-    const url = requestUrl(server, 0);
-    expect(url.pathname).toBe("/api/cache-config");
-    expect(url.searchParams.get("issuer")).toBe("https://token.actions.githubusercontent.com");
+        });
+      },
+      async (server) => {
+        expect(await fetchCacheConfig(server.url)).toEqual({
+          substituterUrl: "https://cache.example.com",
+          oidcAudience: "https://cache.example.com",
+        });
+        const url = requestUrl(server, 0);
+        expect(url.pathname).toBe("/api/cache-config");
+        expect(url.searchParams.get("issuer")).toBe("https://token.actions.githubusercontent.com");
+      },
+    );
   });
 
-  test("fetchCacheConfig retries server errors", async () => {
-    server = await startServer((_req, res) => {
-      if (server != null && server.requests.length < 3) {
-        res.writeHead(503);
-        res.end();
-        return;
-      }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ substituter_url: "https://cache.example.com" }));
-    });
-    expect(await fetchCacheConfig(server.url, 3, 1)).toEqual({
-      substituterUrl: "https://cache.example.com",
-      oidcAudience: undefined,
-    });
-    expect(server.requests).toHaveLength(3);
+  test("retries server errors", async () => {
+    await withServer(
+      (_req, res, requests) => {
+        if (requests.length < 3) {
+          respondStatus(res, 503);
+          return;
+        }
+        respondJson(res, { substituter_url: "https://cache.example.com" });
+      },
+      async (server) => {
+        expect(await fetchCacheConfig(server.url, 3, 1)).toEqual({
+          substituterUrl: "https://cache.example.com",
+          oidcAudience: undefined,
+        });
+        expect(server.requests).toHaveLength(3);
+      },
+    );
   });
 
-  test("fetchCacheConfig does not retry client errors", async () => {
-    server = await startServer((_req, res) => {
-      res.writeHead(404);
-      res.end();
-    });
-    await expect(fetchCacheConfig(server.url, 3, 1)).rejects.toThrow("HTTP 404");
-    expect(server.requests).toHaveLength(1);
+  test("does not retry client errors", async () => {
+    await withServer(
+      (_req, res) => {
+        respondStatus(res, 404);
+      },
+      async (server) => {
+        await expect(fetchCacheConfig(server.url, 3, 1)).rejects.toThrow("HTTP 404");
+        expect(server.requests).toHaveLength(1);
+      },
+    );
   });
 });
 
 describe("writeNetrc", () => {
-  let dir: string;
+  test("replaces the netrc readable only by the owner", async () => {
+    await withTempDir(async (dir) => {
+      const files = {
+        host: "cache.example.com",
+        basePath: path.join(dir, "netrc-base"),
+        netrcPath: path.join(dir, "netrc"),
+      };
+      await writeFile(files.basePath, "machine other login a password b\n");
+      // 他のユーザが読める古いファイルがあっても、権限を絞って作り直します。
+      await writeFile(files.netrcPath, "old\n", { mode: 0o644 });
 
-  beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "oidc-netrc-test-"));
-  });
+      await writeNetrc(files, "first");
+      await writeNetrc(files, "second");
 
-  afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-
-  test("replaces the netrc readable only by the owner", () => {
-    const files = {
-      host: "cache.example.com",
-      basePath: path.join(dir, "netrc-base"),
-      netrcPath: path.join(dir, "netrc"),
-    };
-    fs.writeFileSync(files.basePath, "machine other login a password b\n");
-    // 他のユーザが読める古いファイルがあっても、権限を絞って作り直します。
-    fs.writeFileSync(files.netrcPath, "old\n", { mode: 0o644 });
-
-    writeNetrc(files, "first");
-    writeNetrc(files, "second");
-
-    expect(fs.readFileSync(files.netrcPath, "utf8")).toBe(
-      "machine cache.example.com login nix password second\nmachine other login a password b\n",
-    );
-    expect(fs.statSync(files.netrcPath).mode & 0o777).toBe(0o600);
-    expect(fs.readdirSync(dir).toSorted()).toEqual(["netrc", "netrc-base"]);
+      expect(await readFile(files.netrcPath, "utf8")).toBe(
+        "machine cache.example.com login nix password second\nmachine other login a password b\n",
+      );
+      expect((await stat(files.netrcPath)).mode & 0o777).toBe(0o600);
+      expect((await readdir(dir)).toSorted()).toEqual(["netrc", "netrc-base"]);
+    });
   });
 });

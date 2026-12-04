@@ -3,8 +3,7 @@
 // github-scriptはランナーのNode.js 24で動くので、
 // このファイルも型を取り除いてそのままimportされます。
 
-import { execFileSync } from "node:child_process";
-import * as fs from "node:fs";
+import { readFile } from "node:fs/promises";
 import process from "node:process";
 import { setTimeout } from "node:timers/promises";
 import {
@@ -13,6 +12,7 @@ import {
   fetchCacheConfig,
   getField,
 } from "../../oidc-netrc/netrc.ts";
+import { nixConfigShow, nixStoreInfo } from "../../oidc-netrc/nix.ts";
 import { info } from "../../oidc-netrc/workflow-command.ts";
 
 /** 書き直しを確かめる間隔です。 */
@@ -33,8 +33,8 @@ interface NetrcEntry {
  * netrcの先頭の行を読みます。
  * アクションは自分の行を先頭に書くので、先頭だけを見れば十分です。
  */
-function readFirstEntry(netrcPath: string): NetrcEntry {
-  const firstLine = fs.readFileSync(netrcPath, "utf8").split("\n").at(0) ?? "";
+async function readFirstEntry(netrcPath: string): Promise<NetrcEntry> {
+  const firstLine = (await readFile(netrcPath, "utf8")).split("\n").at(0) ?? "";
   const [machine, host, login, user, password, token] = firstLine.split(" ");
   if (
     machine !== "machine" ||
@@ -50,6 +50,65 @@ function readFirstEntry(netrcPath: string): NetrcEntry {
   return { host, token };
 }
 
+/** Nixがアクションの書いたnetrcを使うように設定されていることを確かめて、そのパスを返します。 */
+async function netrcPathInUse(): Promise<string> {
+  const runnerTemp = process.env["RUNNER_TEMP"];
+  if (runnerTemp == null || runnerTemp === "") {
+    throw new Error("RUNNER_TEMP is not set");
+  }
+  const netrcPath = await nixConfigShow("netrc-file");
+  if (!netrcPath.startsWith(`${runnerTemp}/`)) {
+    throw new Error(`Nix does not use the netrc written by the action: ${netrcPath}`);
+  }
+  return netrcPath;
+}
+
+/**
+ * netrcのホストとトークンのaudienceが、
+ * サーバが案内するsubstituterとaudienceに合っていることを確かめます。
+ * 確かめたsubstituterのURLを返します。
+ */
+async function checkEntry(serverUrl: string, entry: NetrcEntry): Promise<string> {
+  const { substituterUrl, oidcAudience } = await fetchCacheConfig(serverUrl);
+  if (substituterUrl == null || oidcAudience == null) {
+    throw new Error(`${serverUrl} advertises no substituter or OIDC audience`);
+  }
+  const expectedHost = new URL(substituterUrl).hostname;
+  if (entry.host !== expectedHost) {
+    throw new Error(`the netrc entry is for ${entry.host} instead of ${expectedHost}`);
+  }
+  const audience = getField(decodeTokenPayload(entry.token), "aud");
+  if (audience !== oidcAudience) {
+    throw new Error(`unexpected audience of the token: ${String(audience)}`);
+  }
+  info(`the netrc has a token for ${entry.host} with the audience ${oidcAudience}`);
+  return substituterUrl;
+}
+
+/**
+ * トークンが書き直されるまで待って、期限の前に書き直されたことを確かめます。
+ * 前の確認の結果を見てから次を待つので、直列に繰り返します。
+ */
+async function waitForRefresh(netrcPath: string, token: string, polls: number): Promise<void> {
+  if (polls <= 0) {
+    throw new Error("the token was not refreshed");
+  }
+  await setTimeout(pollIntervalMs);
+  const refreshed = (await readFirstEntry(netrcPath)).token;
+  if (refreshed === token) {
+    return waitForRefresh(netrcPath, token, polls - 1);
+  }
+  const now = Date.now();
+  const expiresAt = decodeTokenExpiry(token);
+  const refreshedAt = new Date(now).toISOString();
+  const oldExpiry = new Date(expiresAt).toISOString();
+  const newExpiry = new Date(decodeTokenExpiry(refreshed)).toISOString();
+  info(`The token was refreshed at ${refreshedAt}: expiry ${oldExpiry} -> ${newExpiry}`);
+  if (now >= expiresAt) {
+    throw new Error("the token was refreshed only after it expired");
+  }
+}
+
 /**
  * `oidc-netrc`アクションが`serverUrl`に対して書いたnetrcを検査します。
  * 以下を確かめて、満たさなければ例外を投げます。
@@ -60,55 +119,12 @@ function readFirstEntry(netrcPath: string): NetrcEntry {
  * - トークンが期限の前に書き直される
  */
 export async function checkNetrc(serverUrl: string): Promise<void> {
-  const runnerTemp = process.env["RUNNER_TEMP"];
-  if (runnerTemp == null || runnerTemp === "") {
-    throw new Error("RUNNER_TEMP is not set");
-  }
-  const netrcPath = execFileSync("nix", ["config", "show", "netrc-file"], {
-    encoding: "utf8",
-  }).trim();
-  if (!netrcPath.startsWith(`${runnerTemp}/`)) {
-    throw new Error(`Nix does not use the netrc written by the action: ${netrcPath}`);
-  }
-
-  const { substituterUrl, oidcAudience } = await fetchCacheConfig(serverUrl);
-  if (substituterUrl == null || oidcAudience == null) {
-    throw new Error(`${serverUrl} advertises no substituter or OIDC audience`);
-  }
-
-  const { host, token } = readFirstEntry(netrcPath);
-  const expectedHost = new URL(substituterUrl).hostname;
-  if (host !== expectedHost) {
-    throw new Error(`the netrc entry is for ${host} instead of ${expectedHost}`);
-  }
-  const audience = getField(decodeTokenPayload(token), "aud");
-  if (audience !== oidcAudience) {
-    throw new Error(`unexpected audience of the token: ${String(audience)}`);
-  }
-  info(`${netrcPath} has a token for ${host} with the audience ${oidcAudience}`);
+  const netrcPath = await netrcPathInUse();
+  const entry = await readFirstEntry(netrcPath);
+  const substituterUrl = await checkEntry(serverUrl, entry);
 
   // 同じnetrcを使ってNixがsubstituterを読めることも確かめます。
-  execFileSync("nix", ["store", "info", "--store", substituterUrl], { stdio: "inherit" });
+  info(JSON.stringify(await nixStoreInfo(substituterUrl)));
 
-  const expiresAt = decodeTokenExpiry(token);
-  const polls = Array.from({ length: maxPolls }, (_, poll) => poll);
-  // 書き直されるまで直列に待ちます。
-  for (const _poll of polls) {
-    await setTimeout(pollIntervalMs);
-    const refreshed = readFirstEntry(netrcPath).token;
-    if (refreshed !== token) {
-      const now = Date.now();
-      const oldExpiry = new Date(expiresAt).toISOString();
-      const newExpiry = new Date(decodeTokenExpiry(refreshed)).toISOString();
-      info(
-        `The token was refreshed at ${new Date(now).toISOString()}: ` +
-          `expiry ${oldExpiry} -> ${newExpiry}`,
-      );
-      if (now >= expiresAt) {
-        throw new Error("the token was refreshed only after it expired");
-      }
-      return;
-    }
-  }
-  throw new Error("the token was not refreshed");
+  await waitForRefresh(netrcPath, entry.token, maxPolls);
 }
