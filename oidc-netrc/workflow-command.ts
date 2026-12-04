@@ -13,25 +13,45 @@ export function escapeData(message: string): string {
   return message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 }
 
+/** ワークフローコマンドを1行で出力します。 */
+function issueCommand(command: string): void {
+  process.stdout.write(`${command}\n`);
+}
+
+/**
+ * 1行のメッセージを出力します。
+ * メッセージにはcache-configの応答のような外部由来の値も入ります。
+ * 改行を含むと次の行から別のワークフローコマンドを始められてしまうので、
+ * 改行は見える形にエスケープして1行に収めます。
+ * `escapeData`はコマンドでない行では元に戻されず表示が崩れるので使いません。
+ */
 export function info(message: string): void {
-  process.stdout.write(`${message}\n`);
+  process.stdout.write(`${message.replaceAll("\r", "\\r").replaceAll("\n", "\\n")}\n`);
 }
 
 export function warning(message: string): void {
-  process.stdout.write(`::warning::${escapeData(message)}\n`);
+  issueCommand(`::warning::${escapeData(message)}`);
 }
 
 /** エラーを出力して、ステップを失敗させます。 */
 export function setFailed(message: string): void {
-  process.stdout.write(`::error::${escapeData(message)}\n`);
+  issueCommand(`::error::${escapeData(message)}`);
   process.exitCode = 1;
 }
 
-/** ログの折り畳み表示の中に`content`を出力します。 */
+/**
+ * ログの折り畳み表示の中に、複数行の`content`をそのまま出力します。
+ * 中身の行がワークフローコマンドとして解釈されないように、
+ * 推測できないトークンを使った`::stop-commands::`で囲みます。
+ */
 export function group(title: string, content: string): void {
-  info(`::group::${escapeData(title)}`);
-  process.stdout.write(content);
-  info("::endgroup::");
+  const token = crypto.randomUUID();
+  issueCommand(`::group::${escapeData(title)}`);
+  issueCommand(`::stop-commands::${token}`);
+  // 再開のコマンドを行の先頭から始めるために、中身を改行で終えます。
+  process.stdout.write(content === "" || content.endsWith("\n") ? content : `${content}\n`);
+  issueCommand(`::${token}::`);
+  issueCommand("::endgroup::");
 }
 
 /**
