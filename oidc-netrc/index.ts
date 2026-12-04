@@ -30,18 +30,25 @@ import { refresherEnv, runRefresher } from "./refresher.ts";
 import { setup } from "./setup.ts";
 import { getState, setFailed, warning } from "./workflow-command.ts";
 
-const refresherConfig = process.env[refresherEnv];
-if (refresherConfig != null && refresherConfig !== "") {
-  // 更新処理から起動する子プロセスに引き継がないように消します。
-  delete process.env[refresherEnv];
-  await runRefresher(refresherConfig);
-} else if (getState("isPost") === "true") {
-  await post().catch((err: unknown) => {
-    // post stepの失敗でジョブを落とす必要は無いので警告に留めます。
-    warning(`post step failed: ${errorMessage(err)}`);
-  });
-} else {
+/** 起動のされ方を見て、main step、post step、更新処理のどれかを実行します。 */
+async function main(): Promise<void> {
+  const refresherConfig = process.env[refresherEnv];
+  if (refresherConfig != null && refresherConfig !== "") {
+    // 更新処理から起動する子プロセスに引き継がないように消します。
+    delete process.env[refresherEnv];
+    await runRefresher(refresherConfig);
+    return;
+  }
+  if (getState("isPost") === "true") {
+    await post().catch((err: unknown) => {
+      // post stepの失敗でジョブを落とす必要は無いので警告に留めます。
+      warning(`post step failed: ${errorMessage(err)}`);
+    });
+    return;
+  }
   await setup().catch((err: unknown) => {
     setFailed(errorMessage(err));
   });
 }
+
+await main();
