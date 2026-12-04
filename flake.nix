@@ -28,9 +28,71 @@
       perSystem =
         {
           pkgs,
+          lib,
           ...
         }:
         let
+          # `oidc-netrc`はランナーのNode.js 24が直接実行するので、
+          # 型検査やテストも同じメジャーバージョンで行います。
+          nodejs = pkgs.nodejs_24;
+
+          npmFileset = lib.fileset.unions [
+            ./package.json
+            ./package-lock.json
+          ];
+
+          npmRoot = lib.fileset.toSource {
+            root = ./.;
+            fileset = npmFileset;
+          };
+
+          nodeModules = pkgs.importNpmLock.buildNodeModules {
+            inherit
+              nodejs
+              npmRoot
+              ;
+          };
+
+          tsFileset = lib.fileset.unions [
+            npmFileset
+
+            ./.github/scripts
+            ./oidc-netrc
+            ./test
+
+            ./.editorconfig
+            ./.gitignore
+            ./eslint.config.ts
+            ./tsconfig.json
+            ./vite.config.ts
+          ];
+
+          tsRoot = lib.fileset.toSource {
+            root = ./.;
+            fileset = tsFileset;
+          };
+
+          # npm run経由でスクリプト実行を簡単にするためのヘルパー。
+          mkNpmCheck =
+            name: script:
+            pkgs.runCommand name
+              {
+                nativeBuildInputs = [
+                  nodejs
+                  pkgs.importNpmLock.hooks.linkNodeModulesHook
+                ];
+                npmDeps = nodeModules;
+              }
+              ''
+                cp -r ${tsRoot}/. .
+                # vitestはnode_modules/.vitest-cacheなどに書き込むため、
+                # node_modules自体をストアへのリンクにするのではなく、
+                # devShellと同じく書き込み可能なディレクトリを作って中身をリンクする。
+                linkNodeModulesHook
+                npm run ${script}
+                touch $out
+              '';
+
           # niks3-actionは自身が固定するniks3のバージョンを前提に動作しますが、
           # nixpkgsのniks3は上流のリリースに追従するまで時間がかかるため、
           # 上流のリポジトリから直接取得します。
@@ -67,14 +129,25 @@
                 includes = [
                   ".github/workflows/*.yml"
                   "action.yml"
+                  "oidc-netrc/action.yml"
                 ];
               };
               editorconfig-checker = {
                 command = pkgs.editorconfig-checker;
                 includes = [ "*" ];
               };
+              # treefmt-nixのprettierの既定の対象に含まれていないため追加します。
+              # npmのprettierの`lint:prettier`はこれも検査します。
+              prettier.includes = [ "*.jsonc" ];
               zizmor.options = [ "--pedantic" ];
             };
+          };
+
+          checks = {
+            lint-eslint = mkNpmCheck "lint-eslint" "lint:eslint";
+            lint-prettier = mkNpmCheck "lint-prettier" "lint:prettier";
+            lint-tsc = mkNpmCheck "lint-tsc" "lint:tsc";
+            test = mkNpmCheck "test" "test";
           };
 
           packages = {
@@ -130,7 +203,12 @@
 
               # GitHub関連ツール。
               gh
+
+              # Node.js
+              nodejs
             ];
+            packages = [ pkgs.importNpmLock.hooks.linkNodeModulesHook ];
+            npmDeps = nodeModules;
           };
         };
     };

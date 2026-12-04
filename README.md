@@ -49,13 +49,13 @@ jobs:
 
 ## Inputs
 
-| Name                  | Description                                    | Required | Default                         |
-| --------------------- | ---------------------------------------------- | -------- | ------------------------------- |
-| `free-disk-space`     | Free disk space on GitHub-hosted Linux only    | No       | `false`                         |
-| `show-runner-info`    | Show runner hardware and OS info by fastfetch  | No       | `true`                          |
-| `extra-nix-config`    | Append nix.conf settings                       | No       | `""`                            |
-| `niks3-endpoint`      | niks3 server endpoint URL                      | No       | `https://niks3-public.ncaq.net` |
-| `niks3-drain-timeout` | Seconds to wait for the upload daemon to drain | No       | `3600`                          |
+| Name                  | Description                                    | Required | Default   |
+| --------------------- | ---------------------------------------------- | -------- | --------- |
+| `free-disk-space`     | Free disk space on GitHub-hosted Linux only    | No       | `false`   |
+| `show-runner-info`    | Show runner hardware and OS info by fastfetch  | No       | `true`    |
+| `extra-nix-config`    | Append nix.conf settings                       | No       | `""`      |
+| `niks3-endpoint`      | niks3 server endpoint URL                      | No       | See below |
+| `niks3-drain-timeout` | Seconds to wait for the upload daemon to drain | No       | `3600`    |
 
 ## Behavior
 
@@ -149,6 +149,13 @@ as on GitHub-hosted runners.
 Elsewhere niks3 is built from source,
 which is cheap since niks3 is written in Go.
 
+`niks3-endpoint` defaults to `https://niks3-private.ncaq.net` in private repositories
+and to `https://niks3-public.ncaq.net` otherwise,
+decided by `github.event.repository.private`.
+niks3-public only accepts pushes from public repositories,
+so private repositories push their builds to niks3-private
+and read them back in later runs.
+
 The post step waits for the upload daemon to drain before the job ends.
 niks3-action defaults to 600 seconds and kills the daemon after that,
 which silently drops every store path still queued.
@@ -156,6 +163,55 @@ Heavy builds produce the most upload work and are therefore the most likely to h
 yet they are also the ones whose cache is most expensive to lose,
 so `niks3-drain-timeout` raises the wait to 3600 seconds.
 Lower it if a stuck upload blocking the job for an hour is worse for you than losing the cache.
+
+### Reading a cache that requires authentication
+
+niks3-private holds builds of private repositories,
+so it requires authentication for reads as well as writes.
+niks3-action authenticates its pushes with a GitHub OIDC token,
+but it does not give Nix any credentials for reading the cache as a substituter.
+Without them niks3 answers 401,
+and Nix stops using the substituter for a while.
+
+The `oidc-netrc` action in this repository,
+called by this action before niks3-action,
+fills that gap.
+When the substituter advertised by the server's `/api/cache-config`
+rejects an anonymous read,
+it fetches an OIDC token for the server's OIDC audience
+and writes a netrc entry `machine <substituter host> login nix password <token>`,
+which niks3 accepts as HTTP Basic auth.
+For a cache that serves reads without authentication, such as niks3-public,
+it does nothing.
+
+- The netrc is written under `RUNNER_TEMP`
+  and set as `netrc-file` in a `nix.conf` added to `NIX_USER_CONF_FILES`,
+  the same way niks3-action sets `post-build-hook`.
+  Nix forwards the setting to the nix-daemon, which honors it for trusted users,
+  so neither `sudo` nor changing `/etc/nix/netrc` is needed,
+  and no token is left on self-hosted runners after the job.
+  The credentials of the netrc already in effect are copied into it
+  so that they keep working during the job.
+  If that netrc exists but the runner user cannot read it,
+  as with a root-only `/etc/nix/netrc` on a self-hosted runner,
+  the step fails instead of silently dropping those credentials.
+  Make the netrc readable by the runner user, or point `netrc-file` to a readable one.
+- GitHub OIDC tokens expire in about 5 minutes,
+  so a background process fetches a new token 2 minutes before the current one expires
+  and replaces the netrc atomically by renaming a temporary file.
+  Nix reads the netrc for every transfer,
+  so the new token is used from the next request.
+- Its post step stops the background process and removes the netrc.
+  Composite actions cannot have post steps,
+  which is why this part is a separate JavaScript action.
+  It is written in TypeScript without a build step or dependencies,
+  since Node.js 24 of the runner strips the types and runs it directly.
+  It is set up before niks3-action, so its post step runs after niks3-action's,
+  and the netrc stays valid while the upload daemon drains.
+
+Reading needs `id-token: write` in the job, as pushing does.
+Pull requests from forks get no OIDC token,
+so they cannot read such a cache, and the action warns about it.
 
 ## License
 

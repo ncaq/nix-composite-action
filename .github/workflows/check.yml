@@ -102,6 +102,54 @@ jobs:
           echo "::error::action packages are not in the cache: $PACKAGES_OUT"
           exit 1
 
+  # `oidc-netrc`アクションが書くnetrcをNixが使えることと、
+  # トークンが切れる前に書き直されることを検査します。
+  oidc-netrc:
+    name: oidc-netrc
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          # CPUのアーキテクチャに依存しないので、今は安定しているarmのランナーにします。
+          - ubuntu-26.04-arm
+          # OSによる違いを確かめるためにmacOSでも動かします。
+          - macos-26
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read # リポジトリコンテンツの読み取り
+      id-token: write # netrcに書くOIDCトークンの取得
+    timeout-minutes: 15
+    # フォークからのPRではOIDCトークンが発行されないため検査できません。
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # readに認証を要求するniks3-privateはprivateリポジトリからのOIDCトークンしか受け付けないため、
+      # publicなこのリポジトリのCIからは実際に認証して読むところまでは検査できません。
+      # 代わりに匿名でも読めるniks3-publicに対して、
+      # `mode: always`で認証が要る時と同じようにnetrcを書かせます。
+      - uses: $/oidc-netrc
+        with:
+          server-url: https://niks3-public.ncaq.net
+          mode: always
+      # 検査の内容は`.github/scripts/check-netrc.ts`に書いています。
+      # 型検査やlintの対象になるTypeScriptのファイルに書いて、
+      # github-scriptからimportして実行します。
+      # github-scriptはランナーのNode.js 24で動くので、
+      # `.ts`のファイルも型を取り除いてそのままimportできます。
+      # GitHubのOIDCトークンは約5分で切れて、その2分前に書き直すので、
+      # 書き直しを待つ分だけこのステップには数分かかります。
+      - name: Check netrc
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { checkNetrc } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/check-netrc.ts`);
+            await checkNetrc(new URL("https://niks3-public.ncaq.net"));
+
   # アクションの`Show runner info`ステップは、
   # 利用側のジョブを止めないように`continue-on-error`で失敗を無視します。
   # そのためfastfetchの更新で設定が無効になっても、CIは成功のままになります。
@@ -113,7 +161,8 @@ jobs:
   # 未知のモジュールのエラーだけを失敗にします。
   fastfetch-config:
     name: fastfetch-config
-    runs-on: ubuntu-26.04
+    # CPUのアーキテクチャに依存しないので、今は安定しているarmのランナーにします。
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read # リポジトリコンテンツの読み取り
     timeout-minutes: 15
@@ -142,7 +191,8 @@ jobs:
   # 両者のバージョンが一致することを検査します。
   niks3-version:
     name: niks3-version
-    runs-on: ubuntu-26.04
+    # CPUのアーキテクチャに依存しないので、今は安定しているarmのランナーにします。
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read # リポジトリコンテンツの読み取り
     timeout-minutes: 15

@@ -28,9 +28,12 @@ inputs:
     required: false
     default: ""
   niks3-endpoint:
-    description: niks3 server endpoint URL
+    description: >-
+      niks3 server endpoint URL.
+      Defaults to `https://niks3-private.ncaq.net` in private repositories
+      and `https://niks3-public.ncaq.net` otherwise.
     required: false
-    default: "https://niks3-public.ncaq.net"
+    default: ""
   niks3-drain-timeout:
     description: >-
       Seconds the post step waits for the niks3 upload daemon to finish uploading.
@@ -137,13 +140,43 @@ runs:
         out="$(nix build --no-update-lock-file --print-out-paths --out-link "$RUNNER_TEMP/nix-composite-action-niks3-gcroot" "$ACTION_PATH#niks3")"
         echo "bin=$out/bin/niks3" >> "$GITHUB_OUTPUT"
 
+    # niks3-publicはpublicリポジトリからしかpushできないように縛っているため、
+    # privateリポジトリではprivateリポジトリ用のniks3-privateを使います。
+    # `schedule`イベントでも2022年9月からは`github.event.repository`が入ります。
+    # リポジトリの情報が無いイベントではpublic側になります。
+    - name: Resolve niks3 endpoint
+      id: niks3-endpoint
+      shell: bash
+      env:
+        ENDPOINT: >-
+          ${{ inputs.niks3-endpoint || (github.event.repository.private &&
+          'https://niks3-private.ncaq.net' || 'https://niks3-public.ncaq.net') }}
+      run: |
+        echo "Using niks3 endpoint: $ENDPOINT"
+        echo "url=$ENDPOINT" >> "$GITHUB_OUTPUT"
+
+    # niks3-privateのようにreadにも認証を要求するniks3サーバを読むために、
+    # OIDCトークンをパスワードにしたnetrcを書いて、
+    # トークンが切れる前にバックグラウンドで書き直し続けます。
+    # niks3-actionはpushにはOIDCトークンを使いますが、
+    # substituterとして読むためのnetrcは書かないためです。
+    # 認証なしで読めるサーバでは何もしません。
+    # niks3-actionがsubstituterを設定する前にnetrcを用意するため先に実行します。
+    # 401を受けたNixはそのsubstituterをしばらく使わなくなるためです。
+    # composite actionはpost stepを持てないため、
+    # 更新処理を止めるpost stepを持つJavaScript actionをこのリポジトリに置いて呼び出します。
+    - name: Setup niks3 read authentication
+      uses: $/oidc-netrc
+      with:
+        server-url: "${{ steps.niks3-endpoint.outputs.url }}"
+
     # OIDC認証を使うのでsecretは不要です。
     # セルフホステッドランナーで`trusted-users`に含まれない場合は、
     # `post-build-hook`ではなく`/nix/store`のスキャンによるpushに自動でフォールバックします。
     - name: Setup niks3 cache
       uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
       with:
-        server-url: "${{ inputs.niks3-endpoint }}"
+        server-url: "${{ steps.niks3-endpoint.outputs.url }}"
         niks3-bin: "${{ steps.niks3.outputs.bin }}"
         # フォークからのPRはキャッシュへのプッシュをスキップ。
         skip-push: ${{ github.event_name == 'pull_request' &&
