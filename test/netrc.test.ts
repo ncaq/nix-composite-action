@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import * as path from "node:path";
+import process from "node:process";
 import { describe, expect, test } from "vitest";
 import {
   classifyAnonymousRead,
@@ -14,6 +15,7 @@ import {
   minRefreshIntervalMs,
   netrcContent,
   probe,
+  readNetrcFile,
   refreshDelay,
   refreshMarginMs,
   retry,
@@ -289,6 +291,31 @@ describe("fetchCacheConfig", () => {
         expect(server.requests).toHaveLength(1);
       },
     );
+  });
+});
+
+describe("readNetrcFile", () => {
+  test("reads the netrc", async () => {
+    await withTempDir(async (dir) => {
+      const file = path.join(dir, "netrc");
+      await writeFile(file, "machine a login b password c\n");
+      expect(await readNetrcFile(file)).toBe("machine a login b password c\n");
+    });
+  });
+
+  test("treats a missing netrc as empty", async () => {
+    await withTempDir(async (dir) => {
+      expect(await readNetrcFile(path.join(dir, "netrc"))).toBe("");
+    });
+  });
+
+  // rootはファイルの権限に関わらず読めるので、rootでは試せません。
+  test.skipIf(process.getuid?.() === 0)("fails on an unreadable netrc", async () => {
+    await withTempDir(async (dir) => {
+      const file = path.join(dir, "netrc");
+      await writeFile(file, "machine a login b password c\n", { mode: 0o000 });
+      await expect(readNetrcFile(file)).rejects.toThrow(file);
+    });
   });
 });
 
