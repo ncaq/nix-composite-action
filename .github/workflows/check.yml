@@ -146,7 +146,7 @@ jobs:
         with:
           script: |
             const { checkNetrc } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/check-netrc.ts`);
-            await checkNetrc("https://niks3-public.ncaq.net");
+            await checkNetrc(new URL("https://niks3-public.ncaq.net"));
 
   # アクションの`Show runner info`ステップは、
   # 利用側のジョブを止めないように`continue-on-error`で失敗を無視します。

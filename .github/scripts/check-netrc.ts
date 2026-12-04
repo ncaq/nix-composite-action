@@ -68,12 +68,12 @@ async function netrcPathInUse(): Promise<string> {
  * サーバが案内するsubstituterとaudienceに合っていることを確かめます。
  * 確かめたsubstituterのURLを返します。
  */
-async function checkEntry(serverUrl: string, entry: NetrcEntry): Promise<string> {
+async function checkEntry(serverUrl: URL, entry: NetrcEntry): Promise<URL> {
   const { substituterUrl, oidcAudience } = await fetchCacheConfig(serverUrl);
   if (substituterUrl == null || oidcAudience == null) {
-    throw new Error(`${serverUrl} advertises no substituter or OIDC audience`);
+    throw new Error(`${serverUrl.href} advertises no substituter or OIDC audience`);
   }
-  const expectedHost = new URL(substituterUrl).hostname;
+  const expectedHost = substituterUrl.hostname;
   if (entry.host !== expectedHost) {
     throw new Error(`the netrc entry is for ${entry.host} instead of ${expectedHost}`);
   }
@@ -125,7 +125,7 @@ async function waitForRefresh(netrcPath: string, token: string, polls: number): 
  * nix-daemonは信頼したユーザから送られた`netrc-file`を受け入れるので、
  * クライアントの設定とnix-daemonの信頼の両方を確かめることで代わりとします。
  */
-export async function checkNetrc(serverUrl: string): Promise<void> {
+export async function checkNetrc(serverUrl: URL): Promise<void> {
   const netrcPath = await netrcPathInUse();
   if (!(await isTrustedNixClient())) {
     throw new Error("the nix-daemon does not trust the runner user, so it ignores the netrc");

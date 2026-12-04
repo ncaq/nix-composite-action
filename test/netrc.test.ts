@@ -101,25 +101,24 @@ describe("classifyAnonymousRead", () => {
 });
 
 describe("untrustedSubstituterReason", () => {
+  /** URLの文字列から`URL`を作って判定します。 */
+  function reason(server: string, substituter: string): string | undefined {
+    return untrustedSubstituterReason(new URL(server), new URL(substituter));
+  }
+
   test("allows an HTTPS substituter on the host of the server", () => {
-    expect(
-      untrustedSubstituterReason("https://cache.example.com", "https://cache.example.com/"),
-    ).toBeUndefined();
-    expect(
-      untrustedSubstituterReason("https://Cache.Example.com:8443", "https://cache.example.com"),
-    ).toBeUndefined();
+    expect(reason("https://cache.example.com", "https://cache.example.com/")).toBeUndefined();
+    expect(reason("https://Cache.Example.com:8443", "https://cache.example.com")).toBeUndefined();
   });
 
   test("rejects a substituter on another host", () => {
-    expect(
-      untrustedSubstituterReason("https://cache.example.com", "https://evil.example.net"),
-    ).toContain("evil.example.net");
+    expect(reason("https://cache.example.com", "https://evil.example.net")).toContain(
+      "evil.example.net",
+    );
   });
 
   test("rejects a substituter without HTTPS", () => {
-    expect(
-      untrustedSubstituterReason("https://cache.example.com", "http://cache.example.com"),
-    ).toContain("HTTPS");
+    expect(reason("https://cache.example.com", "http://cache.example.com")).toContain("HTTPS");
   });
 });
 
@@ -190,7 +189,7 @@ describe("fetchToken", () => {
       },
       async (server) => {
         const result = await fetchToken({
-          requestUrl: `${server.url}/token?api-version=2.0`,
+          requestUrl: new URL("/token?api-version=2.0", server.url),
           requestToken: "request-token",
           audience: "https://cache.example.com",
         });
@@ -215,7 +214,11 @@ describe("fetchToken", () => {
       },
       async (server) => {
         const result = await fetchToken(
-          { requestUrl: `${server.url}/token`, requestToken: "request-token", audience: "a" },
+          {
+            requestUrl: new URL("/token", server.url),
+            requestToken: "request-token",
+            audience: "a",
+          },
           3,
           1,
         );
@@ -232,7 +235,7 @@ describe("fetchToken", () => {
       },
       async (server) => {
         const promise = fetchToken({
-          requestUrl: `${server.url}/token`,
+          requestUrl: new URL("/token", server.url),
           requestToken: "request-token",
           audience: "a",
         });
@@ -251,10 +254,11 @@ describe("probe", () => {
       },
       async (server) => {
         expect(await probe(server.url)).toBe(401);
-        expect(await probe(`${server.url}/`, "jwt")).toBe(200);
+        // 末尾に`/`の無いパスでも、その下の`nix-cache-info`を読みます。
+        expect(await probe(new URL("/cache", server.url), "jwt")).toBe(200);
         expect(server.requests.map((req) => req.url)).toEqual([
           "/nix-cache-info",
-          "/nix-cache-info",
+          "/cache/nix-cache-info",
         ]);
         expect(server.requests.at(1)?.headers.authorization).toBe(
           `Basic ${Buffer.from("nix:jwt").toString("base64")}`,
@@ -275,10 +279,9 @@ describe("fetchCacheConfig", () => {
         });
       },
       async (server) => {
-        expect(await fetchCacheConfig(server.url)).toEqual({
-          substituterUrl: "https://cache.example.com",
-          oidcAudience: "https://cache.example.com",
-        });
+        const config = await fetchCacheConfig(server.url);
+        expect(config.substituterUrl?.href).toBe("https://cache.example.com/");
+        expect(config.oidcAudience).toBe("https://cache.example.com");
         const url = requestUrl(server, 0);
         expect(url.pathname).toBe("/api/cache-config");
         expect(url.searchParams.get("issuer")).toBe("https://token.actions.githubusercontent.com");
@@ -296,11 +299,22 @@ describe("fetchCacheConfig", () => {
         respondJson(res, { substituter_url: "https://cache.example.com" });
       },
       async (server) => {
-        expect(await fetchCacheConfig(server.url, 3, 1)).toEqual({
-          substituterUrl: "https://cache.example.com",
-          oidcAudience: undefined,
-        });
+        const config = await fetchCacheConfig(server.url, 3, 1);
+        expect(config.substituterUrl?.href).toBe("https://cache.example.com/");
+        expect(config.oidcAudience).toBeUndefined();
         expect(server.requests).toHaveLength(3);
+      },
+    );
+  });
+
+  test("rejects an invalid substituter URL without retrying", async () => {
+    await withServer(
+      (_req, res) => {
+        respondJson(res, { substituter_url: "not a url" });
+      },
+      async (server) => {
+        await expect(fetchCacheConfig(server.url, 3, 1)).rejects.toThrow("cache-config");
+        expect(server.requests).toHaveLength(1);
       },
     );
   });

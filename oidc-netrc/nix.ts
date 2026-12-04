@@ -26,8 +26,8 @@ export async function nixConfigShow(name: string): Promise<string> {
  * ストアの情報を`nix store info --json`で返します。
  * `store`を省略するとnix-daemonのストアです。
  */
-export async function nixStoreInfo(store?: string): Promise<unknown> {
-  const storeArgs = store == null ? [] : ["--store", store];
+export async function nixStoreInfo(store?: URL): Promise<unknown> {
+  const storeArgs = store == null ? [] : ["--store", store.href];
   return JSON.parse(await nix(["store", "info", "--json", ...storeArgs]));
 }
 

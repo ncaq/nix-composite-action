@@ -35,6 +35,23 @@ export interface RefresherConfig extends TokenRequest, NetrcFiles {
   pidPath: string;
 }
 
+/** 環境変数で渡す時の`RefresherConfig`です。JSONで表せるように`URL`を文字列にします。 */
+type SerializedRefresherConfig = Omit<RefresherConfig, "requestUrl"> & { requestUrl: string };
+
+export function serializeRefresherConfig(config: RefresherConfig): string {
+  const serialized: SerializedRefresherConfig = {
+    ...config,
+    requestUrl: config.requestUrl.href,
+  };
+  return JSON.stringify(serialized);
+}
+
+export function parseRefresherConfig(json: string): RefresherConfig {
+  // 自分自身が起動時に渡した値なので、形は検査しません。
+  const serialized = JSON.parse(json) as SerializedRefresherConfig;
+  return { ...serialized, requestUrl: new URL(serialized.requestUrl) };
+}
+
 /**
  * アクションの入口のスクリプトをもう1つ起動して、更新処理として切り離して動かします。
  * 標準出力を引き継ぐとランナーがステップの終わりに出力の終わりを待ってしまうので、
@@ -47,7 +64,7 @@ export async function startRefresher(logPath: string, config: RefresherConfig): 
     const child = spawn(process.execPath, [path.join(import.meta.dirname, "index.ts")], {
       detached: true,
       stdio: ["ignore", log.fd, log.fd],
-      env: { ...process.env, [refresherEnv]: JSON.stringify(config) },
+      env: { ...process.env, [refresherEnv]: serializeRefresherConfig(config) },
     });
     child.unref();
     if (child.pid == null) {
@@ -65,8 +82,7 @@ export async function startRefresher(logPath: string, config: RefresherConfig): 
  * 動いている間はPIDファイルを置いておきます。
  */
 export async function runRefresher(configJson: string): Promise<void> {
-  // 自分自身が起動時に渡した値なので、検査せずにそのまま使います。
-  const config = JSON.parse(configJson) as RefresherConfig;
+  const config = parseRefresherConfig(configJson);
   await writeFile(config.pidPath, String(process.pid), { mode: 0o600 });
   scheduleRefresh(config, refreshDelay(config.expiresAt, Date.now()), 0);
 }

@@ -39,13 +39,25 @@ function parseMode(value: string): Mode {
   return mode;
 }
 
+/** 入力`server-url`を読みます。URLとして不正なら設定の誤りなので、ステップを失敗させます。 */
+function parseServerUrl(value: string): URL {
+  if (value === "") {
+    throw new Error("input 'server-url' is required");
+  }
+  try {
+    return new URL(value);
+  } catch (err) {
+    throw new Error(`input 'server-url' must be a URL, got '${value}'`, { cause: err });
+  }
+}
+
 /**
  * niks3-actionも同じものを取得しますが、
  * netrcはniks3-actionがsubstituterを設定する前に用意したいので、
  * こちらでも取得します。
  * 取得できなければ、キャッシュ無しで続けられるように警告に留めます。
  */
-async function tryFetchCacheConfig(serverUrl: string): Promise<CacheConfig | undefined> {
+async function tryFetchCacheConfig(serverUrl: URL): Promise<CacheConfig | undefined> {
   try {
     return await fetchCacheConfig(serverUrl);
   } catch (err) {
@@ -59,7 +71,7 @@ async function tryFetchCacheConfig(serverUrl: string): Promise<CacheConfig | und
  * サーバの不調などで判定できない時は、
  * netrcを書いても読めないので書かずに、読めないかもしれないことを警告します。
  */
-async function requiresAuthentication(substituter: string, mode: Mode): Promise<boolean> {
+async function requiresAuthentication(substituter: URL, mode: Mode): Promise<boolean> {
   if (mode === "always") {
     return true;
   }
@@ -93,8 +105,8 @@ async function requiresAuthentication(substituter: string, mode: Mode): Promise<
  * 足りなければNixがこのキャッシュを読めないことを警告します。
  */
 function tokenRequestFromEnv(
-  serverUrl: string,
-  substituter: string,
+  serverUrl: URL,
+  substituter: URL,
   audience: string | undefined,
 ): TokenRequest | undefined {
   const requestUrl = process.env["ACTIONS_ID_TOKEN_REQUEST_URL"];
@@ -109,12 +121,12 @@ function tokenRequestFromEnv(
   }
   if (audience == null || audience === "") {
     warning(
-      `${serverUrl} has no OIDC audience for the issuer ${githubIssuer}; ` +
+      `${serverUrl.href} has no OIDC audience for the issuer ${githubIssuer.origin}; ` +
         "Nix cannot read from this cache in this job",
     );
     return undefined;
   }
-  return { requestUrl, requestToken, audience };
+  return { requestUrl: new URL(requestUrl), requestToken, audience };
 }
 
 /**
@@ -123,7 +135,7 @@ function tokenRequestFromEnv(
  * 他の分岐と同じくキャッシュ無しで続けられるように警告に留めます。
  */
 async function tryFetchToken(
-  substituter: string,
+  substituter: URL,
   request: TokenRequest,
 ): Promise<IdToken | undefined> {
   try {
@@ -160,10 +172,10 @@ async function readExistingNetrc(): Promise<string> {
  * ランナーに元からあるnetrcの写しを書きます。
  * `netrc-file`は1つしか指定できないので、元の認証情報を失わないように引き継ぐためです。
  */
-async function prepareNetrcFiles(workDir: string, substituter: string): Promise<NetrcFiles> {
+async function prepareNetrcFiles(workDir: string, substituter: URL): Promise<NetrcFiles> {
   await mkdir(workDir, { recursive: true, mode: 0o700 });
   const files: NetrcFiles = {
-    host: new URL(substituter).hostname,
+    host: substituter.hostname,
     basePath: path.join(workDir, "netrc-base"),
     netrcPath: path.join(workDir, "netrc"),
   };
@@ -178,7 +190,7 @@ async function prepareNetrcFiles(workDir: string, substituter: string): Promise<
  * 書いたトークンでsubstituterを読めることを確かめます。
  * 読めなくてもジョブの本来の目的はキャッシュ無しで続けられるので、警告に留めます。
  */
-async function checkToken(substituter: string, token: string): Promise<void> {
+async function checkToken(substituter: URL, token: string): Promise<void> {
   try {
     const status = await probe(substituter, token);
     if (status === 200) {
@@ -230,10 +242,7 @@ async function writeNixConf(workDir: string, netrcPath: string): Promise<void> {
 export async function setup(): Promise<void> {
   await saveState("isPost", "true");
 
-  const serverUrl = getInput("server-url");
-  if (serverUrl === "") {
-    throw new Error("input 'server-url' is required");
-  }
+  const serverUrl = parseServerUrl(getInput("server-url"));
   const mode = parseMode(getInput("mode"));
 
   const cacheConfig = await tryFetchCacheConfig(serverUrl);
@@ -241,8 +250,8 @@ export async function setup(): Promise<void> {
     return;
   }
   const substituter = cacheConfig.substituterUrl;
-  if (substituter == null || substituter === "") {
-    info(`${serverUrl} advertises no substituter; nothing to authenticate`);
+  if (substituter == null) {
+    info(`${serverUrl.href} advertises no substituter; nothing to authenticate`);
     return;
   }
   if (!(await requiresAuthentication(substituter, mode))) {

@@ -5,8 +5,12 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { setTimeout } from "node:timers/promises";
 
-/** GitHub ActionsのOIDCの発行者です。 */
-export const githubIssuer = "https://token.actions.githubusercontent.com";
+/**
+ * GitHub ActionsのOIDCの発行者です。
+ * 発行者は文字列のまま照合されますが、
+ * `href`は末尾に`/`を足すので、外へ渡す時は`origin`を使います。
+ */
+export const githubIssuer = new URL("https://token.actions.githubusercontent.com");
 
 /**
  * トークンの期限のどれだけ前に取り直すかです。
@@ -82,19 +86,29 @@ export function hasErrorCode(err: unknown, code: string): boolean {
 }
 
 export interface CacheConfig {
-  substituterUrl: string | undefined;
+  substituterUrl: URL | undefined;
   oidcAudience: string | undefined;
 }
 
-async function fetchCacheConfigOnce(url: URL): Promise<CacheConfig> {
+async function fetchCacheConfigOnce(url: URL): Promise<unknown> {
   const res = await fetch(url, { signal: AbortSignal.timeout(requestTimeoutMs) });
   if (!res.ok) {
     await res.body?.cancel();
     throw new HttpError(url, res.status);
   }
-  const body: unknown = await res.json();
+  return res.json();
+}
+
+/**
+ * cache-configの応答を読みます。
+ * `substituter_url`がURLとして不正なら例外を投げます。
+ * 応答が届いた後の決まった失敗なので、再試行の外で読みます。
+ */
+function parseCacheConfig(body: unknown): CacheConfig {
+  const substituterUrl = getString(body, "substituter_url");
   return {
-    substituterUrl: getString(body, "substituter_url"),
+    substituterUrl:
+      substituterUrl == null || substituterUrl === "" ? undefined : new URL(substituterUrl),
     oidcAudience: getString(body, "oidc_audience"),
   };
 }
@@ -105,14 +119,14 @@ async function fetchCacheConfigOnce(url: URL): Promise<CacheConfig> {
  * サーバの起動待ちのような一時的な失敗は再試行し、それでも失敗したら例外を投げます。
  */
 export async function fetchCacheConfig(
-  serverUrl: string,
+  serverUrl: URL,
   retries = 3,
   retryBaseMs = 1000,
 ): Promise<CacheConfig> {
   const url = new URL("/api/cache-config", serverUrl);
-  url.searchParams.set("issuer", githubIssuer);
+  url.searchParams.set("issuer", githubIssuer.origin);
   try {
-    return await retry(() => fetchCacheConfigOnce(url), retries, retryBaseMs);
+    return parseCacheConfig(await retry(() => fetchCacheConfigOnce(url), retries, retryBaseMs));
   } catch (err) {
     throw new Error(`could not fetch cache-config from ${serverUrl}: ${errorMessage(err)}`, {
       cause: err,
@@ -130,14 +144,9 @@ export async function fetchCacheConfig(
  * HTTPSで`server-url`と同じホストに限れば、
  * niks3-actionがpushのためにトークンを送るのと同じ相手にしか渡りません。
  */
-export function untrustedSubstituterReason(
-  serverUrl: string,
-  substituterUrl: string,
-): string | undefined {
-  const server = new URL(serverUrl);
-  const substituter = new URL(substituterUrl);
+export function untrustedSubstituterReason(server: URL, substituter: URL): string | undefined {
   if (substituter.protocol !== "https:") {
-    return `the substituter ${substituterUrl} does not use HTTPS`;
+    return `the substituter ${substituter.href} does not use HTTPS`;
   }
   if (substituter.hostname !== server.hostname) {
     return (
@@ -152,8 +161,9 @@ export function untrustedSubstituterReason(
  * substituterの`nix-cache-info`を読んでHTTPのステータスを返します。
  * トークンを渡せばNixがnetrcから送るのと同じBasic認証で読みます。
  */
-export async function probe(substituter: string, token?: string): Promise<number> {
-  const base = substituter.endsWith("/") ? substituter : `${substituter}/`;
+export async function probe(substituter: URL, token?: string): Promise<number> {
+  // 末尾に`/`が無いと、相対URLの解決で最後のパスの要素が置き換わってしまいます。
+  const base = substituter.href.endsWith("/") ? substituter.href : `${substituter.href}/`;
   const headers: Record<string, string> =
     token == null
       ? {}
@@ -187,7 +197,7 @@ export function classifyAnonymousRead(status: number): AnonymousReadResult {
 /** GitHub ActionsのOIDCトークンを取得するのに要る値です。 */
 export interface TokenRequest {
   /** `ACTIONS_ID_TOKEN_REQUEST_URL`です。 */
-  requestUrl: string;
+  requestUrl: URL;
   /** `ACTIONS_ID_TOKEN_REQUEST_TOKEN`です。 */
   requestToken: string;
   audience: string;
@@ -226,6 +236,7 @@ export async function fetchToken(
 }
 
 async function fetchTokenOnce(request: TokenRequest): Promise<IdToken> {
+  // 渡された`URL`を書き換えないように、複製してからクエリを足します。
   const url = new URL(request.requestUrl);
   url.searchParams.set("audience", request.audience);
   const res = await fetch(url, {

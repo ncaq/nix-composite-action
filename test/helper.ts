@@ -18,7 +18,7 @@ export async function withTempDir<T>(f: (dir: string) => Promise<T>): Promise<T>
 }
 
 export interface TestServer {
-  url: string;
+  url: URL;
   /** 受けたリクエストです。 */
   requests: http.IncomingMessage[];
 }
@@ -43,7 +43,7 @@ export async function withServer<T>(
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     const { port } = server.address() as AddressInfo;
-    return await f({ url: `http://127.0.0.1:${port}`, requests });
+    return await f({ url: new URL(`http://127.0.0.1:${port}`), requests });
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((err) => (err == null ? resolve() : reject(err))),
