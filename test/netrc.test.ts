@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
   decodeTokenExpiry,
+  decodeTokenPayload,
   defaultUserConfFiles,
   fetchCacheConfig,
   fetchToken,
@@ -66,6 +67,12 @@ describe("isClientError", () => {
     expect(isClientError(new HttpError(url, 429))).toBe(false);
     expect(isClientError(new HttpError(url, 503))).toBe(false);
     expect(isClientError(new Error("network"))).toBe(false);
+  });
+});
+
+describe("decodeTokenPayload", () => {
+  test("returns the payload without checking the signature", () => {
+    expect(decodeTokenPayload(makeJwt({ aud: "a", exp: 1 }))).toEqual({ aud: "a", exp: 1 });
   });
 });
 

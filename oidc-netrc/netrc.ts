@@ -143,12 +143,14 @@ export interface IdToken {
   expiresAt: number;
 }
 
+/** JWTのペイロードを、署名を検査せずに取り出します。 */
+export function decodeTokenPayload(token: string): unknown {
+  return JSON.parse(Buffer.from(token.split(".").at(1) ?? "", "base64url").toString());
+}
+
 /** JWTのペイロードの`exp`を、ミリ秒のUNIX時間で返します。 */
 export function decodeTokenExpiry(token: string): number {
-  const payload: unknown = JSON.parse(
-    Buffer.from(token.split(".").at(1) ?? "", "base64url").toString(),
-  );
-  const exp = getField(payload, "exp");
+  const exp = getField(decodeTokenPayload(token), "exp");
   if (typeof exp !== "number") {
     throw new Error("the OIDC token has no exp claim");
   }

@@ -128,53 +128,24 @@ jobs:
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - uses: $/oidc-netrc
         with:
           server-url: https://niks3-public.ncaq.net
           mode: always
+      # 検査は型検査やlintの対象になるTypeScriptのファイルに書いて、
+      # github-scriptからimportして実行します。
+      # github-scriptはランナーのNode.js 24で動くので、
+      # `.ts`のファイルも型を取り除いてそのままimportできます。
       - name: Check netrc
-        run: |
-          netrc="$(nix config show netrc-file)"
-          if [[ "$netrc" != "$RUNNER_TEMP/"* ]]; then
-            echo "::error::Nix does not use the netrc written by the action: $netrc"
-            exit 1
-          fi
-          read -r machine host login user password token < "$netrc"
-          if [[ "$machine $host $login $user $password" != "machine niks3-public.ncaq.net login nix password" ]]; then
-            echo "::error::unexpected netrc entry for $host"
-            exit 1
-          fi
-          payload() {
-            local p
-            p="$(cut -d. -f2 <<< "$1" | tr '_-' '/+')"
-            while (( ${#p} % 4 )); do p+='='; done
-            base64 -d <<< "$p"
-          }
-          aud="$(payload "$token" | jq -r .aud)"
-          if [[ "$aud" != "https://niks3-public.ncaq.net" ]]; then
-            echo "::error::unexpected audience of the token: $aud"
-            exit 1
-          fi
-          # 同じnetrcを使ってNixがsubstituterを読めることも確かめます。
-          nix store info --store https://niks3-public.ncaq.net
-          # 書き直されるまで待ちます。
-          exp="$(payload "$token" | jq -r .exp)"
-          for _ in {1..60}; do
-            read -r _ _ _ _ _ new_token < "$netrc"
-            if [[ "$new_token" != "$token" ]]; then
-              new_exp="$(payload "$new_token" | jq -r .exp)"
-              echo "The token was refreshed before it expired: exp $exp -> $new_exp, now $(date +%s)"
-              if (( $(date +%s) >= exp )); then
-                echo "::error::the token was refreshed only after it expired"
-                exit 1
-              fi
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "::error::the token was not refreshed"
-          exit 1
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { checkNetrc } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/check-netrc.ts`);
+            await checkNetrc("https://niks3-public.ncaq.net");
 
   # アクションの`Show runner info`ステップは、
   # 利用側のジョブを止めないように`continue-on-error`で失敗を無視します。

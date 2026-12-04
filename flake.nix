@@ -56,6 +56,7 @@
           tsFileset = lib.fileset.unions [
             npmFileset
 
+            ./.github/scripts
             ./oidc-netrc
             ./test
 
