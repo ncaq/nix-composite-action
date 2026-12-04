@@ -1,17 +1,64 @@
 import { readFile, writeFile } from "node:fs/promises";
 import * as path from "node:path";
-import { describe, expect, test } from "vitest";
+import process from "node:process";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   appendFileCommand,
   escapeData,
   getInput,
   getState,
+  group,
+  info,
 } from "../oidc-netrc/workflow-command.ts";
 import { withTempDir } from "./helper.ts";
+
+/** `f`が標準出力に書いた内容を返します。 */
+function captureStdout(f: () => void): string {
+  const write = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+  try {
+    f();
+    return write.mock.calls.map(([chunk]) => String(chunk)).join("");
+  } finally {
+    write.mockRestore();
+  }
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("escapeData", () => {
   test("escapes characters that end a workflow command", () => {
     expect(escapeData("100%\r\nnext")).toBe("100%25%0D%0Anext");
+  });
+});
+
+describe("info", () => {
+  test("keeps a message on one line so that it cannot start a workflow command", () => {
+    const output = captureStdout(() => {
+      info("https://cache.example.com/\n::stop-commands::x\r\n::warning::y");
+    });
+    expect(output).toBe("https://cache.example.com/\\n::stop-commands::x\\r\\n::warning::y\n");
+  });
+});
+
+describe("group", () => {
+  test("stops workflow commands in the content", () => {
+    const output = captureStdout(() => {
+      group("log", "line\n::add-mask::secret\n");
+    });
+    const lines = output.split("\n");
+    expect(lines.at(0)).toBe("::group::log");
+    const stop = lines.at(1);
+    const token = stop?.match(/^::stop-commands::(.+)$/)?.[1];
+    expect(token).toBeDefined();
+    expect(lines.slice(2)).toEqual([
+      "line",
+      "::add-mask::secret",
+      `::${token}::`,
+      "::endgroup::",
+      "",
+    ]);
   });
 });
 
