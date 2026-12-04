@@ -1,7 +1,7 @@
 // main stepです。
 // 認証が要るsubstituterのために、netrcを書いてNixに読ませ、書き直しの処理を起動します。
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
@@ -14,6 +14,7 @@ import {
   fetchToken,
   githubIssuer,
   probe,
+  readNetrcFile,
   writeFileExclusive,
   writeNetrc,
 } from "./netrc.ts";
@@ -137,29 +138,20 @@ async function tryFetchToken(
 
 /**
  * ランナーで有効な`netrc-file`の中身を返します。
- * 読めない時は引き継げないことを警告して空にします。
+ * どのnetrcが有効かを調べられない時や、有効なnetrcを読めない時は、
+ * 引き継ぐべき認証情報を失わないように例外を投げてステップを失敗させます。
+ * セルフホステッドランナーなら設定を直せるので、黙って続けるより失敗させます。
  */
 async function readExistingNetrc(): Promise<string> {
-  const file = await nixConfigShow("netrc-file").catch((err: unknown) => {
-    warning(`could not get the current netrc-file from Nix: ${errorMessage(err)}`);
-    return "";
-  });
+  const file = await nixConfigShow("netrc-file");
   if (file === "") {
     return "";
   }
-  try {
-    const content = await readFile(file, "utf8");
+  const content = await readNetrcFile(file);
+  if (content !== "") {
     info(`carrying over the credentials in ${file}`);
-    return content;
-  } catch (err) {
-    if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) {
-      warning(
-        `could not read the existing netrc ${file} (${errorMessage(err)}); ` +
-          "Nix does not use the credentials in it during this job",
-      );
-    }
-    return "";
   }
+  return content;
 }
 
 /**

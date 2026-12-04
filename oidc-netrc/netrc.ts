@@ -238,6 +238,29 @@ export interface NetrcFiles {
 }
 
 /**
+ * ランナーに元からあるnetrcを、引き継ぐために読みます。
+ * 存在しなければ引き継ぐものが無いので空にします。
+ * 存在するのに読めない時は、
+ * このまま`netrc-file`を差し替えるとnix-daemonがジョブの間その認証情報を失うので、
+ * 設定を直してもらうように例外を投げます。
+ */
+export async function readNetrcFile(file: string): Promise<string> {
+  try {
+    return await readFile(file, "utf8");
+  } catch (err) {
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+      return "";
+    }
+    throw new Error(
+      `could not read the existing netrc ${file} to carry over its credentials ` +
+        `(${errorMessage(err)}); ` +
+        "make it readable by the runner user, or set `netrc-file` to a readable file",
+      { cause: err },
+    );
+  }
+}
+
+/**
  * 他のユーザに読まれないように、権限を絞って新しく作ります。
  * 同じ名前の古いファイルが残っていると作成時の権限が効かないので、先に消します。
  */

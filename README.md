@@ -192,6 +192,10 @@ it does nothing.
   and no token is left on self-hosted runners after the job.
   The credentials of the netrc already in effect are copied into it
   so that they keep working during the job.
+  If that netrc exists but the runner user cannot read it,
+  as with a root-only `/etc/nix/netrc` on a self-hosted runner,
+  the step fails instead of silently dropping those credentials.
+  Make the netrc readable by the runner user, or point `netrc-file` to a readable one.
 - GitHub OIDC tokens expire in about 5 minutes,
   so a background process fetches a new token 2 minutes before the current one expires
   and replaces the netrc atomically by renaming a temporary file.
