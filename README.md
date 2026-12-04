@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ncaq/nix-composite-action@v4.1.0
+      - uses: ncaq/nix-composite-action@v4.2.0
       - run: nix flake check
 ```
 
@@ -67,7 +67,7 @@ while the step adds a significant fixed time to every job.
 Set `free-disk-space: true` in workflows that run out of disk space.
 
 ```yaml
-- uses: ncaq/nix-composite-action@v4.1.0
+- uses: ncaq/nix-composite-action@v4.2.0
   with:
     free-disk-space: true
 ```
