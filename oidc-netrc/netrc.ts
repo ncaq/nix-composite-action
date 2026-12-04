@@ -133,6 +133,24 @@ export async function probe(substituter: string, token?: string): Promise<number
   return res.status;
 }
 
+/**
+ * 匿名の読み込みの結果です。
+ * `public`は認証なしで読め、`authenticated`は認証が要り、`unknown`は判定できません。
+ */
+export const anonymousReadResults = ["public", "authenticated", "unknown"] as const;
+export type AnonymousReadResult = (typeof anonymousReadResults)[number];
+
+/**
+ * substituterの`nix-cache-info`を匿名で読んだ時のHTTPのステータスを分類します。
+ * 5xxのようなサーバの不調は、認証が要るかどうかの判断材料になりません。
+ */
+export function classifyAnonymousRead(status: number): AnonymousReadResult {
+  if (status >= 200 && status < 300) {
+    return "public";
+  }
+  return status === 401 ? "authenticated" : "unknown";
+}
+
 /** GitHub ActionsのOIDCトークンを取得するのに要る値です。 */
 export interface TokenRequest {
   /** `ACTIONS_ID_TOKEN_REQUEST_URL`です。 */

@@ -7,6 +7,7 @@ import * as path from "node:path";
 import process from "node:process";
 import type { CacheConfig, IdToken, NetrcFiles, TokenRequest } from "./netrc.ts";
 import {
+  classifyAnonymousRead,
   defaultUserConfFiles,
   errorMessage,
   fetchCacheConfig,
@@ -51,21 +52,34 @@ async function tryFetchCacheConfig(serverUrl: string): Promise<CacheConfig | und
   }
 }
 
-/** substituterを読むのに認証が要るかを判定します。 */
+/**
+ * substituterを読むのに認証が要るかを判定します。
+ * サーバの不調などで判定できない時は、
+ * netrcを書いても読めないので書かずに、読めないかもしれないことを警告します。
+ */
 async function requiresAuthentication(substituter: string, mode: Mode): Promise<boolean> {
   if (mode === "always") {
     return true;
   }
   try {
     const status = await probe(substituter);
-    if (status === 401) {
-      info(`${substituter} requires authentication for reads`);
-      return true;
+    switch (classifyAnonymousRead(status)) {
+      case "authenticated":
+        info(`${substituter} requires authentication for reads`);
+        return true;
+      case "public":
+        info(
+          `${substituter} serves reads without authentication (HTTP ${status}); ` +
+            "netrc is not needed",
+        );
+        return false;
+      case "unknown":
+        warning(
+          `could not check whether ${substituter} requires authentication ` +
+            `because it returned HTTP ${status}; Nix may not read from this cache`,
+        );
+        return false;
     }
-    info(
-      `${substituter} serves reads without authentication (HTTP ${status}); netrc is not needed`,
-    );
-    return false;
   } catch (err) {
     warning(`could not check whether ${substituter} requires authentication: ${errorMessage(err)}`);
     return false;
