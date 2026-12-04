@@ -158,6 +158,28 @@ describe("fetchToken", () => {
     );
   });
 
+  test("retries server errors", async () => {
+    const token = makeJwt({ exp: 1700000000 });
+    await withServer(
+      (_req, res, requests) => {
+        if (requests.length < 3) {
+          respondStatus(res, 503);
+          return;
+        }
+        respondJson(res, { value: token });
+      },
+      async (server) => {
+        const result = await fetchToken(
+          { requestUrl: `${server.url}/token`, requestToken: "request-token", audience: "a" },
+          3,
+          1,
+        );
+        expect(result.token).toBe(token);
+        expect(server.requests).toHaveLength(3);
+      },
+    );
+  });
+
   test("throws HttpError on failure", async () => {
     await withServer(
       (_req, res) => {
