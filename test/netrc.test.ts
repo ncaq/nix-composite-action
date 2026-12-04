@@ -19,6 +19,7 @@ import {
   refreshDelay,
   refreshMarginMs,
   retry,
+  untrustedSubstituterReason,
   writeNetrc,
 } from "../oidc-netrc/netrc.ts";
 import {
@@ -96,6 +97,29 @@ describe("classifyAnonymousRead", () => {
     expect(classifyAnonymousRead(404)).toBe("unknown");
     expect(classifyAnonymousRead(502)).toBe("unknown");
     expect(classifyAnonymousRead(503)).toBe("unknown");
+  });
+});
+
+describe("untrustedSubstituterReason", () => {
+  test("allows an HTTPS substituter on the host of the server", () => {
+    expect(
+      untrustedSubstituterReason("https://cache.example.com", "https://cache.example.com/"),
+    ).toBeUndefined();
+    expect(
+      untrustedSubstituterReason("https://Cache.Example.com:8443", "https://cache.example.com"),
+    ).toBeUndefined();
+  });
+
+  test("rejects a substituter on another host", () => {
+    expect(
+      untrustedSubstituterReason("https://cache.example.com", "https://evil.example.net"),
+    ).toContain("evil.example.net");
+  });
+
+  test("rejects a substituter without HTTPS", () => {
+    expect(
+      untrustedSubstituterReason("https://cache.example.com", "http://cache.example.com"),
+    ).toContain("HTTPS");
   });
 });
 
