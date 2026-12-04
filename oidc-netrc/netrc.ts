@@ -162,7 +162,19 @@ export function decodeTokenExpiry(token: string): number {
   return exp * 1000;
 }
 
-export async function fetchToken(request: TokenRequest): Promise<IdToken> {
+/**
+ * GitHub ActionsのOIDCトークンを取得します。
+ * 発行元の一時的な失敗は`fetchCacheConfig`と同じく再試行します。
+ */
+export async function fetchToken(
+  request: TokenRequest,
+  retries = 3,
+  retryBaseMs = 1000,
+): Promise<IdToken> {
+  return retry(() => fetchTokenOnce(request), retries, retryBaseMs);
+}
+
+async function fetchTokenOnce(request: TokenRequest): Promise<IdToken> {
   const url = new URL(request.requestUrl);
   url.searchParams.set("audience", request.audience);
   const res = await fetch(url, {

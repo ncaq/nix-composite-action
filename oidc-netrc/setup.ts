@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
-import type { CacheConfig, NetrcFiles, TokenRequest } from "./netrc.ts";
+import type { CacheConfig, IdToken, NetrcFiles, TokenRequest } from "./netrc.ts";
 import {
   defaultUserConfFiles,
   errorMessage,
@@ -99,6 +99,26 @@ function tokenRequestFromEnv(
     return undefined;
   }
   return { requestUrl, requestToken, audience };
+}
+
+/**
+ * 最初のOIDCトークンを取得します。
+ * 再試行しても取得できなければ、
+ * 他の分岐と同じくキャッシュ無しで続けられるように警告に留めます。
+ */
+async function tryFetchToken(
+  substituter: string,
+  request: TokenRequest,
+): Promise<IdToken | undefined> {
+  try {
+    return await fetchToken(request);
+  } catch (err) {
+    warning(
+      `could not fetch an OIDC token for ${substituter}: ${errorMessage(err)}; ` +
+        "Nix cannot read from this cache in this job",
+    );
+    return undefined;
+  }
 }
 
 /**
@@ -205,15 +225,19 @@ export async function setup(): Promise<void> {
     return;
   }
 
+  // 後続のステップがsubstituterを読む前にnetrcを用意するため、
+  // 最初の1回はこのステップの中で取得して書きます。
+  const idToken = await tryFetchToken(substituter, tokenRequest);
+  if (idToken == null) {
+    return;
+  }
+  const { token, expiresAt } = idToken;
+
   const workDir = path.join(
     process.env["RUNNER_TEMP"] ?? os.tmpdir(),
     "nix-composite-action-netrc",
   );
   const files = await prepareNetrcFiles(workDir, substituter);
-
-  // 後続のステップがsubstituterを読む前にnetrcを用意するため、
-  // 最初の1回はこのステップの中で書きます。
-  const { token, expiresAt } = await fetchToken(tokenRequest);
   await writeNetrc(files, token);
   info(`wrote netrc for ${files.host}; the token expires at ${new Date(expiresAt).toISOString()}`);
   await checkToken(substituter, token);

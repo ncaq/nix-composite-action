@@ -76,7 +76,8 @@ function scheduleRefresh(config: RefresherConfig, delay: number, clientErrors: n
 /** トークンを取り直してnetrcを書き換え、次の取り直しを予約します。 */
 async function refresh(config: RefresherConfig, clientErrors: number): Promise<void> {
   try {
-    const { token, expiresAt } = await fetchToken(config);
+    // 失敗した時は`retryIntervalMs`の後に予約し直すので、ここでは再試行しません。
+    const { token, expiresAt } = await fetchToken(config, 0);
     await writeNetrc(config, token);
     log(`refreshed the token; it expires at ${new Date(expiresAt).toISOString()}`);
     scheduleRefresh(config, refreshDelay(expiresAt, Date.now()), 0);
