@@ -9,4 +9,4 @@ self-hosted-runner:
 paths:
   .github/workflows/check.yml:
     ignore:
-      - 'specifying action "\$/" in invalid format'
+      - 'specifying action "\$/[^"]*" in invalid format'

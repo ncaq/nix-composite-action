@@ -102,6 +102,80 @@ jobs:
           echo "::error::action packages are not in the cache: $PACKAGES_OUT"
           exit 1
 
+  # readに認証を要求するniks3-privateはprivateリポジトリからのOIDCトークンしか受け付けないため、
+  # publicなこのリポジトリのCIからは実際に認証して読むところまでは検査できません。
+  # 代わりにniks3-publicに対して`mode: always`でnetrcを書かせて、
+  # Nixが書いたnetrcを使うこと、
+  # トークンの宛先がsubstituterのホストとaudienceに合っていること、
+  # トークンが切れる前に書き直されることを検査します。
+  # GitHubのOIDCトークンは約5分で切れて、その2分前に書き直すので、
+  # 書き直しを待つ分だけ時間がかかります。
+  oidc-netrc:
+    name: oidc-netrc
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-26.04
+          - macos-26
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read # リポジトリコンテンツの読み取り
+      id-token: write # netrcに書くOIDCトークンの取得
+    timeout-minutes: 15
+    # フォークからのPRではOIDCトークンが発行されないため検査できません。
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: $/oidc-netrc
+        with:
+          server-url: https://niks3-public.ncaq.net
+          mode: always
+      - name: Check netrc
+        run: |
+          netrc="$(nix config show netrc-file)"
+          if [[ "$netrc" != "$RUNNER_TEMP/"* ]]; then
+            echo "::error::Nix does not use the netrc written by the action: $netrc"
+            exit 1
+          fi
+          read -r machine host login user password token < "$netrc"
+          if [[ "$machine $host $login $user $password" != "machine niks3-public.ncaq.net login nix password" ]]; then
+            echo "::error::unexpected netrc entry for $host"
+            exit 1
+          fi
+          payload() {
+            local p
+            p="$(cut -d. -f2 <<< "$1" | tr '_-' '/+')"
+            while (( ${#p} % 4 )); do p+='='; done
+            base64 -d <<< "$p"
+          }
+          aud="$(payload "$token" | jq -r .aud)"
+          if [[ "$aud" != "https://niks3-public.ncaq.net" ]]; then
+            echo "::error::unexpected audience of the token: $aud"
+            exit 1
+          fi
+          # 同じnetrcを使ってNixがsubstituterを読めることも確かめます。
+          nix store info --store https://niks3-public.ncaq.net
+          # 書き直されるまで待ちます。
+          exp="$(payload "$token" | jq -r .exp)"
+          for _ in {1..60}; do
+            read -r _ _ _ _ _ new_token < "$netrc"
+            if [[ "$new_token" != "$token" ]]; then
+              new_exp="$(payload "$new_token" | jq -r .exp)"
+              echo "The token was refreshed before it expired: exp $exp -> $new_exp, now $(date +%s)"
+              if (( $(date +%s) >= exp )); then
+                echo "::error::the token was refreshed only after it expired"
+                exit 1
+              fi
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::the token was not refreshed"
+          exit 1
+
   # アクションの`Show runner info`ステップは、
   # 利用側のジョブを止めないように`continue-on-error`で失敗を無視します。
   # そのためfastfetchの更新で設定が無効になっても、CIは成功のままになります。

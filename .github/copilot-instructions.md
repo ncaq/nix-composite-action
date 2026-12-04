@@ -18,6 +18,26 @@ ASCIIに対応する全角形(Fullwidth Forms)は使用禁止。
 - 全角カンマ `，` → 半角 `,`
 - 全角数字 `０-９` → 半角 `0-9`
 
+# TypeScript
+
+## パッケージマネージャ
+
+npmを使用します。
+
+以下のコマンドは禁止です:
+
+- `npx`: 代わりにPATH上のコマンドを使用
+- `yarn`
+- `pnpm`
+- `pnpx`
+
+## 実行環境
+
+`oidc-netrc/`はGitHub ActionsのランナーのNode.js 24が型を取り除いて直接実行します。
+ビルドもバンドルもしないので、
+実行時の依存パッケージ(`dependencies`)は追加できません。
+`devDependencies`は型検査、lint、テストのためにだけ使います。
+
 # 重要コマンド
 
 ## フォーマット

@@ -1,0 +1,22 @@
+name: niks3 OIDC netrc
+author: ncaq
+description: >-
+  Keep a Nix netrc with a fresh GitHub OIDC token
+  so that Nix can read a niks3 cache that requires authentication for reads.
+
+inputs:
+  server-url:
+    description: niks3 server endpoint URL
+    required: true
+  mode:
+    description: >-
+      `auto` writes the netrc only when the substituter rejects an anonymous read.
+      `always` writes it regardless, which is for testing this action against a public cache.
+    required: false
+    default: "auto"
+
+# Node.js 24はTypeScriptの型を取り除いてそのまま実行するので、ビルドせずに指定します。
+runs:
+  using: node24
+  main: index.ts
+  post: index.ts
