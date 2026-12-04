@@ -105,9 +105,10 @@ jobs:
   # readに認証を要求するniks3-privateはprivateリポジトリからのOIDCトークンしか受け付けないため、
   # publicなこのリポジトリのCIからは実際に認証して読むところまでは検査できません。
   # 代わりにniks3-publicに対して`mode: always`でnetrcを書かせて、
-  # Nixが書いたnetrcを使うこと、
+  # nix-daemonが書いたnetrcを受け入れる前提が成り立つこと、
   # トークンの宛先がsubstituterのホストとaudienceに合っていること、
   # トークンが切れる前に書き直されることを検査します。
+  # 検査の内容は`.github/scripts/check-netrc.ts`に書いています。
   # GitHubのOIDCトークンは約5分で切れて、その2分前に書き直すので、
   # 書き直しを待つ分だけ時間がかかります。
   oidc-netrc:

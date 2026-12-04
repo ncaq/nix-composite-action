@@ -12,7 +12,7 @@ import {
   fetchCacheConfig,
   getField,
 } from "../../oidc-netrc/netrc.ts";
-import { nixConfigShow, nixStoreInfo } from "../../oidc-netrc/nix.ts";
+import { isTrustedNixClient, nixConfigShow, nixStoreInfo } from "../../oidc-netrc/nix.ts";
 import { info } from "../../oidc-netrc/workflow-command.ts";
 
 /** 書き直しを確かめる間隔です。 */
@@ -113,17 +113,28 @@ async function waitForRefresh(netrcPath: string, token: string, polls: number): 
  * `oidc-netrc`アクションが`serverUrl`に対して書いたnetrcを検査します。
  * 以下を確かめて、満たさなければ例外を投げます。
  *
- * - Nixが書いたnetrcを使っている
+ * - Nixのクライアントの設定が、書いたnetrcを指している
+ * - nix-daemonがランナーのユーザを信頼している
  * - netrcのホストとトークンのaudienceが、サーバが案内するsubstituterとaudienceに合っている
- * - Nixがそのnetrcでsubstituterを読める
+ * - トークンを送っても、Nixがsubstituterを読める
  * - トークンが期限の前に書き直される
+ *
+ * nix-daemonが実際にnetrcで認証したことまでは確かめられません。
+ * 検査に使うniks3-publicは匿名でも読めて、
+ * readに認証を要求するniks3-privateはprivateリポジトリのトークンしか受け付けないためです。
+ * nix-daemonは信頼したユーザから送られた`netrc-file`を受け入れるので、
+ * クライアントの設定とnix-daemonの信頼の両方を確かめることで代わりとします。
  */
 export async function checkNetrc(serverUrl: string): Promise<void> {
   const netrcPath = await netrcPathInUse();
+  if (!(await isTrustedNixClient())) {
+    throw new Error("the nix-daemon does not trust the runner user, so it ignores the netrc");
+  }
   const entry = await readFirstEntry(netrcPath);
   const substituterUrl = await checkEntry(serverUrl, entry);
 
-  // 同じnetrcを使ってNixがsubstituterを読めることも確かめます。
+  // niks3-publicは匿名でも読めるので、
+  // これはトークンを送っても読み込みが壊れないことの確認です。
   info(JSON.stringify(await nixStoreInfo(substituterUrl)));
 
   await waitForRefresh(netrcPath, entry.token, maxPolls);

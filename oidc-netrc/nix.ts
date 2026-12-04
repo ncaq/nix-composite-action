@@ -2,6 +2,7 @@
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { getField } from "./netrc.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -28,4 +29,16 @@ export async function nixConfigShow(name: string): Promise<string> {
 export async function nixStoreInfo(store?: string): Promise<unknown> {
   const storeArgs = store == null ? [] : ["--store", store];
   return JSON.parse(await nix(["store", "info", "--json", ...storeArgs]));
+}
+
+/**
+ * nix-daemonがこのユーザを信頼しているかを返します。
+ * nix-daemonは信頼したユーザから送られた設定しか受け入れないので、
+ * 信頼されていなければ`netrc-file`はnix-daemonに効きません。
+ * 判定はnix-daemon自身の答えに従うので、`trusted-users`のグループの指定なども反映されます。
+ */
+export async function isTrustedNixClient(): Promise<boolean> {
+  const trusted = getField(await nixStoreInfo(), "trusted");
+  // 古いNixは真偽値ではなく数値で出力します。
+  return trusted === true || trusted === 1;
 }

@@ -19,7 +19,7 @@ import {
   writeFileExclusive,
   writeNetrc,
 } from "./netrc.ts";
-import { nixConfigShow } from "./nix.ts";
+import { isTrustedNixClient, nixConfigShow } from "./nix.ts";
 import { startRefresher } from "./refresher.ts";
 import { exportVariable, getInput, info, saveState, warning } from "./workflow-command.ts";
 
@@ -195,6 +195,27 @@ async function checkToken(substituter: string, token: string): Promise<void> {
 }
 
 /**
+ * nix-daemonがnetrcを使えるかを確かめます。
+ * `checkToken`はこのアクション自身のリクエストで確かめるだけなので、
+ * nix-daemonがランナーのユーザを信頼していなければ、
+ * トークンが受け入れられてもnix-daemonはこのnetrcを使わずキャッシュを読めません。
+ * niks3-actionが`trusted-users`を調べて警告するのと同じ趣旨です。
+ * クライアントとして直接読む`nix copy --from`などには効くので、netrcは書いたまま警告に留めます。
+ */
+async function checkTrustedNixClient(): Promise<void> {
+  try {
+    if (!(await isTrustedNixClient())) {
+      warning(
+        "the nix-daemon does not trust the runner user, so it ignores the netrc; " +
+          "add the runner user to `trusted-users` to read from this cache through the nix-daemon",
+      );
+    }
+  } catch (err) {
+    warning(`could not check whether the nix-daemon trusts the runner user: ${errorMessage(err)}`);
+  }
+}
+
+/**
  * `netrc-file`を指すnix.confを書いて、以降のステップのNixに読ませます。
  * 既存の検索パスの前に足すので、ユーザの設定ファイルも引き続き読まれます。
  */
@@ -256,6 +277,7 @@ export async function setup(): Promise<void> {
   await writeNetrc(files, token);
   info(`wrote netrc for ${files.host}; the token expires at ${new Date(expiresAt).toISOString()}`);
   await checkToken(substituter, token);
+  await checkTrustedNixClient();
 
   await writeNixConf(workDir, files.netrcPath);
   const logPath = path.join(workDir, "daemon.log");
