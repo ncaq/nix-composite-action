@@ -3,6 +3,7 @@ import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { describe, expect, test } from "vitest";
 import {
+  classifyAnonymousRead,
   decodeTokenExpiry,
   decodeTokenPayload,
   defaultUserConfFiles,
@@ -75,6 +76,24 @@ describe("retry", () => {
     const { f, calls } = sequence([new HttpError(url, 403), 42]);
     await expect(retry(f, 3, 1)).rejects.toMatchObject({ status: 403 });
     expect(calls()).toBe(1);
+  });
+});
+
+describe("classifyAnonymousRead", () => {
+  test("2xx means the cache serves reads without authentication", () => {
+    expect(classifyAnonymousRead(200)).toBe("public");
+    expect(classifyAnonymousRead(204)).toBe("public");
+  });
+
+  test("401 means the cache requires authentication", () => {
+    expect(classifyAnonymousRead(401)).toBe("authenticated");
+  });
+
+  test("other statuses cannot tell", () => {
+    expect(classifyAnonymousRead(403)).toBe("unknown");
+    expect(classifyAnonymousRead(404)).toBe("unknown");
+    expect(classifyAnonymousRead(502)).toBe("unknown");
+    expect(classifyAnonymousRead(503)).toBe("unknown");
   });
 });
 
