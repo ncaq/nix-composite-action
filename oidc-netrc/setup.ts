@@ -1,7 +1,7 @@
 // main stepです。
 // 認証が要るsubstituterのために、netrcを書いてNixに読ませ、書き直しの処理を起動します。
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
@@ -176,12 +176,24 @@ async function readExistingNetrc(): Promise<string> {
 }
 
 /**
+ * 作業ディレクトリを、予測できない一意な名前で新しく作ります。
+ * 決まった名前だと、別のユーザが先に作ったディレクトリに置かれた`nix.conf`を、
+ * 信頼されたユーザの設定としてnix-daemonへ送らされかねません。
+ * `mkdtemp`は新しいディレクトリを所有者だけが使える権限で作ります。
+ * GitHub Actionsでは`RUNNER_TEMP`の下に作り、ランナーがジョブの終わりに消します。
+ */
+async function makeWorkDir(): Promise<string> {
+  return mkdtemp(
+    path.join(process.env["RUNNER_TEMP"] ?? os.tmpdir(), "nix-composite-action-netrc-"),
+  );
+}
+
+/**
  * netrcを書く場所を作業ディレクトリに用意して、
  * ランナーに元からあるnetrcの写しを書きます。
  * `netrc-file`は1つしか指定できないので、元の認証情報を失わないように引き継ぐためです。
  */
 async function prepareNetrcFiles(workDir: string, substituter: URL): Promise<NetrcFiles> {
-  await mkdir(workDir, { recursive: true, mode: 0o700 } as const);
   const files = {
     host: substituter.hostname,
     basePath: path.join(workDir, "netrc-base"),
@@ -291,10 +303,7 @@ export async function setup(): Promise<void> {
   setSecret(token);
   setSecret(basicCredential(token));
 
-  const workDir = path.join(
-    process.env["RUNNER_TEMP"] ?? os.tmpdir(),
-    "nix-composite-action-netrc",
-  );
+  const workDir = await makeWorkDir();
   const files = await prepareNetrcFiles(workDir, substituter);
   await writeNetrc(files, token);
   info(`wrote netrc for ${files.host}; the token expires at ${new Date(expiresAt).toISOString()}`);
