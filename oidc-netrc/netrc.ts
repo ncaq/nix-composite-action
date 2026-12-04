@@ -116,6 +116,34 @@ export async function fetchCacheConfig(
 }
 
 /**
+ * cache-configが案内するsubstituterへOIDCトークンを送ってはいけない理由を返します。
+ * 送ってよければ`undefined`です。
+ *
+ * netrcはsubstituterのホストへトークンを送らせます。
+ * cache-configの応答をそのまま信じると、
+ * サーバの侵害や応答の改ざんで、トークンを別のホストへ送らされかねません。
+ * HTTPSで`server-url`と同じホストに限れば、
+ * niks3-actionがpushのためにトークンを送るのと同じ相手にしか渡りません。
+ */
+export function untrustedSubstituterReason(
+  serverUrl: string,
+  substituterUrl: string,
+): string | undefined {
+  const server = new URL(serverUrl);
+  const substituter = new URL(substituterUrl);
+  if (substituter.protocol !== "https:") {
+    return `the substituter ${substituterUrl} does not use HTTPS`;
+  }
+  if (substituter.hostname !== server.hostname) {
+    return (
+      `the substituter host ${substituter.hostname} ` +
+      `differs from the server host ${server.hostname}`
+    );
+  }
+  return undefined;
+}
+
+/**
  * substituterの`nix-cache-info`を読んでHTTPのステータスを返します。
  * トークンを渡せばNixがnetrcから送るのと同じBasic認証で読みます。
  */

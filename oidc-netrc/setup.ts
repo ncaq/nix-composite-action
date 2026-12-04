@@ -15,6 +15,7 @@ import {
   githubIssuer,
   probe,
   readNetrcFile,
+  untrustedSubstituterReason,
   writeFileExclusive,
   writeNetrc,
 } from "./netrc.ts";
@@ -224,6 +225,14 @@ export async function setup(): Promise<void> {
     return;
   }
   if (!(await requiresAuthentication(substituter, mode))) {
+    return;
+  }
+  const untrustedReason = untrustedSubstituterReason(serverUrl, substituter);
+  if (untrustedReason != null) {
+    warning(
+      `not sending an OIDC token because ${untrustedReason}; ` +
+        "Nix cannot read from this cache in this job",
+    );
     return;
   }
   const tokenRequest = tokenRequestFromEnv(serverUrl, substituter, cacheConfig.oidcAudience);
