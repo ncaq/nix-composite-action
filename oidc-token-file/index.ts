@@ -5,7 +5,7 @@
 // niks3-actionは`post-build-hook`でビルドのたびにpushします。
 // nix-daemonは信頼したユーザから送られた`post-build-hook`しか受け入れないので、
 // 信頼されていないランナーではこの方法が使えません。
-// nix-daemonが信頼していても、niks3-actionは`trusted-users`に並ぶ名前しか見ないので、
+// nix-daemonが信頼していても、niks3-actionは`trusted-users`のグループの指定を見ないので、
 // グループの指定で信頼されているランナーでは、niks3-actionの方がこの方法を使いません。
 // その時のniks3-actionは、ジョブの前後で`/nix/store`を見比べて増えたパスを全てpushしますが、
 // ストアをホストや他のランナーと共有していると、ジョブと無関係に増えたパスまでpushしてしまいます。

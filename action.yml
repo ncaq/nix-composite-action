@@ -48,7 +48,10 @@ outputs:
       Path of a file kept with a fresh OIDC token for `niks3 push`.
       It is written only when niks3-action cannot push through the post-build-hook,
       which is when the nix-daemon does not trust the runner user
-      or `trusted-users` does not list the runner user by name.
+      or niks3-action does not take the runner user as trusted.
+      niks3-action takes the runner user as trusted
+      when the user can write to `/nix/store` directly,
+      or when `trusted-users` lists the user name or `*`.
       This action does not push then, and the job has to push what it built.
       The same path is exported as `NIKS3_AUTH_TOKEN_FILE` together with `NIKS3_SERVER_URL`.
       Empty when builds are pushed through the post-build-hook, or when the job cannot push.
@@ -185,7 +188,7 @@ runs:
     # niks3-actionが`post-build-hook`でpushできるかを調べます。
     # nix-daemonは信頼したユーザから送られた`post-build-hook`しか受け入れないので、
     # 信頼されていないランナーでは、niks3-actionはビルドのたびにpushする方式を使えません。
-    # nix-daemonが信頼していても、niks3-actionは`trusted-users`に並ぶ名前しか見ないので、
+    # nix-daemonが信頼していても、niks3-actionは`trusted-users`のグループの指定を見ないので、
     # グループの指定で信頼されているランナーでは、やはりこの方式を使いません。
     # その時は、ジョブが自分でビルドしたものを`niks3 push`でpushできるように、
     # OIDCトークンを書いたファイルを用意して、
@@ -211,7 +214,7 @@ runs:
         # ストアをホストや他のランナーと共有しているセルフホステッドランナーでは、
         # ジョブと無関係に増えたパスまでpushしてしまいます。
         # 何をpushするかを知っているのはジョブなので、上のステップが用意したトークンでジョブにpushさせます。
-        # `trusted-users`に名前が並んでいて、nix-daemonが信頼しているかを答えなかった時だけは、
+        # niks3-actionが信頼されていると見ていて、nix-daemonが信頼しているかを答えなかった時だけは、
         # スキップせずにniks3-actionの判断に任せます。
         skip-push: ${{ (github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name != github.repository) ||

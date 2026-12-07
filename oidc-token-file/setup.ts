@@ -55,7 +55,7 @@ export function listsTrustedUser(trustedUsers: string, username: string): boolea
 /**
  * niks3-actionがランナーのユーザを信頼されていると見るかを返します。
  * niks3-actionは、ストアに直接書けるか、
- * クライアントの設定の`trusted-users`に名前が並んでいる時に、信頼されていると見ます。
+ * クライアントの設定の`trusted-users`にユーザの名前か`*`が並んでいる時に、信頼されていると見ます。
  * 調べられない時は、niks3-actionと同じく信頼されていないものとします。
  */
 async function niks3ActionSeesTrustedUser(): Promise<boolean> {
@@ -91,8 +91,8 @@ export type HookUse = (typeof hookUses)[number];
  *
  * どちらの時も、ジョブが自分でpushする必要があります。
  */
-export function classifyHookUse(trust: NixClientTrust, listed: boolean): HookUse {
-  if (trust === "untrusted" || !listed) {
+export function classifyHookUse(trust: NixClientTrust, seenAsTrusted: boolean): HookUse {
+  if (trust === "untrusted" || !seenAsTrusted) {
     return "unusable";
   }
   return trust === "trusted" ? "usable" : "unknown";
@@ -114,11 +114,11 @@ export function hookUsableOutput(use: HookUse): string {
 }
 
 /** トークンのファイルが要るかを判定して、理由をログに残します。 */
-function needsTokenFile(trust: NixClientTrust, listed: boolean, mode: Mode): boolean {
+function needsTokenFile(trust: NixClientTrust, seenAsTrusted: boolean, mode: Mode): boolean {
   if (mode === "always") {
     return true;
   }
-  switch (classifyHookUse(trust, listed)) {
+  switch (classifyHookUse(trust, seenAsTrusted)) {
     case "usable":
       info(
         "the nix-daemon trusts the runner user, so niks3-action can push through the " +
@@ -129,8 +129,8 @@ function needsTokenFile(trust: NixClientTrust, listed: boolean, mode: Mode): boo
       info(
         (trust === "untrusted"
           ? "the nix-daemon does not trust the runner user, so it ignores the post-build-hook; "
-          : "`trusted-users` does not list the runner user by name, " +
-            "so niks3-action would scan the store instead of using the post-build-hook; ") +
+          : "niks3-action does not take the runner user as trusted, " +
+            "so it would scan the store instead of using the post-build-hook; ") +
           "preparing a token file for explicit pushes",
       );
       return true;
@@ -210,9 +210,9 @@ export async function setup(): Promise<void> {
   // 呼ぶ側がniks3-actionのpushを止めるかを決められるように、
   // トークンのファイルを書けるかに関わらず、先に出力します。
   const trust = await tryQueryNixClientTrust();
-  const listed = await niks3ActionSeesTrustedUser();
-  await setOutput("hook-usable", hookUsableOutput(classifyHookUse(trust, listed)));
-  if (!needsTokenFile(trust, listed, mode)) {
+  const seenAsTrusted = await niks3ActionSeesTrustedUser();
+  await setOutput("hook-usable", hookUsableOutput(classifyHookUse(trust, seenAsTrusted)));
+  if (!needsTokenFile(trust, seenAsTrusted, mode)) {
     return;
   }
 

@@ -239,7 +239,9 @@ as it is for a runner in a container that uses the nix-daemon of its host,
 that also pushes paths the job had nothing to do with,
 including ones the host fetched from a private cache.
 
-niks3-action decides this by looking for the name of the runner user in `trusted-users`.
+niks3-action does not ask the nix-daemon about this.
+It takes the runner user as trusted when the user can write to `/nix/store` directly,
+or when `trusted-users` in the configuration the runner sees lists the user name or `*`.
 It therefore scans the store as well when the nix-daemon trusts the runner user
 only through a group such as `@wheel`,
 or when the `nix.conf` the runner sees differs from the one of the nix-daemon.
@@ -250,7 +252,7 @@ and lets the job push what it built, since only the job knows what that is.
 The `oidc-token-file` action in this repository,
 called by this action before niks3-action,
 asks the nix-daemon whether it trusts the runner user,
-and checks `trusted-users` the way niks3-action does.
+and checks whether niks3-action would take the runner user as trusted.
 If either says no, the action fetches an OIDC token for the server's OIDC audience,
 writes it to a file under `RUNNER_TEMP`,
 and exports two environment variables that `niks3` reads by itself:
@@ -284,7 +286,7 @@ Unlike the uploads behind the `post-build-hook`, a failed push fails nix-fast-bu
   Where niks3-action pushes through the `post-build-hook`, it already pushes every build,
   and pushing again would only repeat the work.
   If the nix-daemon does not say whether it trusts the runner user
-  while `trusted-users` lists the runner user by name,
+  while niks3-action takes the runner user as trusted,
   the action warns and leaves the decision to niks3-action.
 - niks3-action also offers a script that prints a token,
   but `niks3` takes a script only as a command line flag,

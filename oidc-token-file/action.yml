@@ -21,9 +21,12 @@ outputs:
     description: >-
       `true` when niks3-action can push through the post-build-hook.
       `false` when it cannot, which is when the nix-daemon does not trust the runner user,
-      or when `trusted-users` does not list the runner user by name
-      so that niks3-action would scan the store instead.
-      Empty when `trusted-users` lists the runner user by name
+      or when niks3-action does not take the runner user as trusted
+      so that it would scan the store instead.
+      niks3-action takes the runner user as trusted
+      when the user can write to `/nix/store` directly,
+      or when `trusted-users` lists the user name or `*`.
+      Empty when niks3-action takes the runner user as trusted
       but the nix-daemon does not say whether it trusts the runner user.
   token-file:
     description: >-
