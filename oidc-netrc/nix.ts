@@ -32,13 +32,38 @@ export async function nixStoreInfo(store?: URL): Promise<unknown> {
 }
 
 /**
+ * nix-daemonがこのユーザを信頼しているかの答えです。
+ * `unknown`は、ストアの情報に答えが無くて判定できないことを表します。
+ */
+export const nixClientTrusts = ["trusted", "untrusted", "unknown"] as const;
+export type NixClientTrust = (typeof nixClientTrusts)[number];
+
+/** `nix store info --json`の出力から、nix-daemonがこのユーザを信頼しているかを読みます。 */
+export function classifyNixClientTrust(storeInfo: unknown): NixClientTrust {
+  const trusted = getField(storeInfo, "trusted");
+  // 古いNixは真偽値ではなく数値で出力します。
+  if (trusted === true || trusted === 1) {
+    return "trusted";
+  }
+  if (trusted === false || trusted === 0) {
+    return "untrusted";
+  }
+  return "unknown";
+}
+
+/**
  * nix-daemonがこのユーザを信頼しているかを返します。
- * nix-daemonは信頼したユーザから送られた設定しか受け入れないので、
- * 信頼されていなければ`netrc-file`はnix-daemonに効きません。
  * 判定はnix-daemon自身の答えに従うので、`trusted-users`のグループの指定なども反映されます。
  */
+export async function queryNixClientTrust(): Promise<NixClientTrust> {
+  return classifyNixClientTrust(await nixStoreInfo());
+}
+
+/**
+ * nix-daemonがこのユーザを信頼していると分かった時だけ真を返します。
+ * nix-daemonは信頼したユーザから送られた設定しか受け入れないので、
+ * 信頼されていなければ`netrc-file`はnix-daemonに効きません。
+ */
 export async function isTrustedNixClient(): Promise<boolean> {
-  const trusted = getField(await nixStoreInfo(), "trusted");
-  // 古いNixは真偽値ではなく数値で出力します。
-  return trusted === true || trusted === 1;
+  return (await queryNixClientTrust()) === "trusted";
 }

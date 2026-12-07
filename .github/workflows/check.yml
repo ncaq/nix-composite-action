@@ -145,6 +145,76 @@ jobs:
             const { checkNetrc } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/check-netrc.ts`);
             await checkNetrc(new URL("https://niks3-public.ncaq.net"));
 
+  # `oidc-token-file`アクションが書くトークンのファイルだけで`niks3 push`できることと、
+  # トークンが切れる前に書き直されることを検査します。
+  oidc-token-file:
+    name: oidc-token-file
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          # CPUのアーキテクチャに依存しないので、今は安定しているarmのランナーにします。
+          - ubuntu-26.04-arm
+          # OSによる違いを確かめるためにmacOSでも動かします。
+          - macos-26
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read # リポジトリコンテンツの読み取り
+      id-token: write # トークンのファイルに書くOIDCトークンの取得
+    timeout-minutes: 15
+    # フォークからのPRではOIDCトークンが発行されないため検査できません。
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          # niks3とfastfetchをniks3-public.ncaq.netから取得するために、flakeの設定を受け入れます。
+          extra_nix_config: |
+            accept-flake-config = true
+      # GitHubホステッドのランナーではnix-daemonがランナーのユーザを信頼しているので、
+      # `auto`のままだと信頼していることを出力するだけで何も書きません。
+      # `mode: always`で、信頼されていない時と同じようにトークンのファイルを書かせます。
+      - uses: $/oidc-token-file
+        id: token-file
+        with:
+          server-url: https://niks3-public.ncaq.net
+          mode: always
+      - name: Check trust output
+        env:
+          TRUSTED: ${{ steps.token-file.outputs.trusted }}
+          TOKEN_FILE: ${{ steps.token-file.outputs.token-file }}
+        run: |
+          if [[ "$TRUSTED" != "true" ]]; then
+            echo "::error::unexpected trusted output on a GitHub-hosted runner: '$TRUSTED'"
+            exit 1
+          fi
+          if [[ "$TOKEN_FILE" != "$NIKS3_AUTH_TOKEN_FILE" ]]; then
+            echo "::error::the token-file output differs from NIKS3_AUTH_TOKEN_FILE"
+            exit 1
+          fi
+      # 検査の内容は`.github/scripts/check-token-file.ts`に書いています。
+      # 書き直しを待つ分だけこのステップには数分かかります。
+      - name: Check token file
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { checkTokenFile } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/check-token-file.ts`);
+            await checkTokenFile(new URL("https://niks3-public.ncaq.net"));
+      # 書き直された後のトークンで、引数を足さない`niks3 push`がpushできることを確かめます。
+      # `niks3`は`NIKS3_SERVER_URL`と`NIKS3_AUTH_TOKEN_FILE`だけを見てサーバと認証を決めます。
+      # pushするのは`nix-fast-build`のジョブもpushするfastfetchなので、キャッシュに余計なものは増えません。
+      # 既にキャッシュにある時も、サーバはトークンを確かめてから何もアップロードせずに成功を返します。
+      - name: Push with token file
+        run: |
+          nix build --no-update-lock-file --out-link "$RUNNER_TEMP/niks3" '.#niks3'
+          out="$(nix build --no-update-lock-file --no-link --print-out-paths '.#fastfetch' | tr '\n' ' ')"
+          read -ra paths <<< "$out"
+          "$RUNNER_TEMP/niks3/bin/niks3" push "${paths[@]}"
+
   # アクションの`Show runner info`ステップは、
   # 利用側のジョブを止めないように`continue-on-error`で失敗を無視します。
   # そのためfastfetchの更新で設定が無効になっても、CIは成功のままになります。

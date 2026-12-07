@@ -84,6 +84,11 @@ export async function exportVariable(name: string, value: string): Promise<void>
   await appendFileCommand("GITHUB_ENV", name, value);
 }
 
+/** ステップの出力を設定します。 */
+export async function setOutput(name: string, value: string): Promise<void> {
+  await appendFileCommand("GITHUB_OUTPUT", name, value);
+}
+
 /** post stepに`STATE_`付きの環境変数として渡す値を保存します。 */
 export async function saveState(name: string, value: string): Promise<void> {
   await appendFileCommand("GITHUB_STATE", name, value);

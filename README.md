@@ -57,6 +57,12 @@ jobs:
 | `niks3-endpoint`      | niks3 server endpoint URL                      | No       | See below |
 | `niks3-drain-timeout` | Seconds to wait for the upload daemon to drain | No       | `3600`    |
 
+## Outputs
+
+| Name               | Description                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------- |
+| `niks3-token-file` | Token file for an explicit `niks3 push`, written only on untrusted runners; see below |
+
 ## Behavior
 
 ### Free disk space
@@ -135,10 +141,10 @@ Set `show-runner-info: false` to disable it.
 Configured via [Mic92/niks3-action](https://github.com/Mic92/niks3-action)
 with OIDC authentication.
 This is the only writable cache.
-On self-hosted runners where the daemon cannot reach the hook path,
-niks3 falls back to store scan automatically
-when `trusted-users` excludes the runner.
 Cache push is automatically skipped for pull requests from forks.
+On runners whose user the nix-daemon does not trust,
+this action does not push either and leaves it to the job;
+see [Pushing from a runner the nix-daemon does not trust](#pushing-from-a-runner-the-nix-daemon-does-not-trust).
 
 The niks3 binary is built from this action's own flake
 and passed to niks3-action via `niks3-bin`,
@@ -219,6 +225,70 @@ it does nothing.
 Reading needs `id-token: write` in the job, as pushing does.
 Pull requests from forks get no OIDC token,
 so they cannot read such a cache, and the action warns about it.
+
+### Pushing from a runner the nix-daemon does not trust
+
+niks3-action pushes each derivation as it is built through a `post-build-hook`.
+The nix-daemon honors a `post-build-hook` only when it comes from a trusted user,
+so this does not work on a self-hosted runner
+whose user is deliberately kept out of `trusted-users`.
+niks3-action then falls back to listing `/nix/store` before and after the job
+and pushing every path that appeared in between.
+When the store is shared with the host or with other runners,
+as it is for a runner in a container that uses the nix-daemon of its host,
+that also pushes paths the job had nothing to do with,
+including ones the host fetched from a private cache.
+
+So when the nix-daemon does not trust the runner user,
+this action tells niks3-action not to push,
+and lets the job push what it built, since only the job knows what that is.
+The `oidc-token-file` action in this repository,
+called by this action before niks3-action,
+asks the nix-daemon whether it trusts the runner user.
+If it does not, the action fetches an OIDC token for the server's OIDC audience,
+writes it to a file under `RUNNER_TEMP`,
+and exports two environment variables that `niks3` reads by itself:
+
+- `NIKS3_SERVER_URL`: the niks3 server
+- `NIKS3_AUTH_TOKEN_FILE`: the token file, also available as the `niks3-token-file` output
+
+Later steps can therefore run `niks3 push` without any authentication flags.
+[nix-fast-build](https://github.com/Mic92/nix-fast-build) can push as each build finishes.
+`--niks3-server` pushes the outputs of the attributes it built,
+and `--push-build-closure` adds the outputs of the intermediate derivations it built on the way,
+which is what the `post-build-hook` would have pushed.
+As always with niks3, a push includes the closure of each path.
+
+```yaml
+- uses: ncaq/nix-composite-action@v4.2.0
+- run: |
+    if [[ -n "${NIKS3_SERVER_URL:-}" ]]; then
+      nix-fast-build --skip-cached --niks3-server "$NIKS3_SERVER_URL" --push-build-closure
+    else
+      nix-fast-build --skip-cached
+    fi
+```
+
+nix-fast-build runs the `niks3` found in `PATH`,
+and fetches it from `github:Mic92/niks3` when there is none,
+so put the version you want in `PATH` on the runner.
+Unlike the uploads behind the `post-build-hook`, a failed push fails nix-fast-build.
+
+- The variables are set only in this case.
+  Where the runner user is trusted, niks3-action already pushes every build,
+  and pushing again would only repeat the work.
+  If the nix-daemon does not say whether it trusts the runner user,
+  the action warns and leaves the decision to niks3-action.
+- niks3-action also offers a script that prints a token,
+  but `niks3` takes a script only as a command line flag,
+  which tools that call `niks3` on their own, such as nix-fast-build, do not pass.
+  A file works for all of them.
+- The token file is kept fresh the same way as the netrc above:
+  a background process replaces it atomically 2 minutes before the token expires,
+  and `niks3` reads the file again while it runs.
+  The post step stops the background process and removes the file.
+- A job without `id-token: write`, or a pull request from a fork, gets no OIDC token.
+  The action then writes no file and sets no variables, and the job cannot push.
 
 ## License
 

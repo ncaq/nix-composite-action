@@ -1,18 +1,27 @@
-// トークンが切れる前にnetrcを書き直し続けるバックグラウンドの処理です。
+// トークンが切れる前に書き直し続けるバックグラウンドの処理です。
+// 書く先はnetrcか、トークンだけを書いたファイルです。
+// `oidc-token-file`アクションもこの処理を使います。
 
 import { spawn } from "node:child_process";
 import { open, rm, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import process from "node:process";
 import type { NetrcFiles, TokenRequest } from "./netrc.ts";
-import { errorMessage, fetchToken, isClientError, refreshDelay, writeNetrc } from "./netrc.ts";
+import {
+  errorMessage,
+  fetchToken,
+  isClientError,
+  refreshDelay,
+  writeNetrc,
+  writeTokenFile,
+} from "./netrc.ts";
 import { info } from "./workflow-command.ts";
 
 /**
  * 更新処理として起動したことと、その設定を渡す環境変数です。
  * トークンを含むのでコマンドライン引数ではなく環境変数で渡します。
  */
-export const refresherEnv = "NIX_COMPOSITE_ACTION_NETRC_DAEMON" as const;
+export const refresherEnv = "NIX_COMPOSITE_ACTION_TOKEN_REFRESHER" as const;
 /** 取り直しに失敗した時に再試行するまでの時間です。 */
 const retryIntervalMs = 10_000 as const;
 /**
@@ -23,8 +32,29 @@ const retryIntervalMs = 10_000 as const;
  */
 const maxClientErrors = 5 as const;
 
+/**
+ * 取り直したトークンを書く先です。
+ * `netrc`はNixに読ませるnetrcで、
+ * `token-file`は`niks3`に読ませる、トークンだけを書いたファイルです。
+ */
+export type TokenSink =
+  ({ kind: "netrc" } & NetrcFiles) | { kind: "token-file"; tokenPath: string };
+
+/** 書く先にトークンを書きます。 */
+export async function writeToken(sink: TokenSink, token: string): Promise<void> {
+  switch (sink.kind) {
+    case "netrc":
+      await writeNetrc(sink, token);
+      return;
+    case "token-file":
+      await writeTokenFile(sink.tokenPath, token);
+      return;
+  }
+}
+
 /** 更新処理に渡す設定です。 */
-export interface RefresherConfig extends TokenRequest, NetrcFiles {
+export interface RefresherConfig extends TokenRequest {
+  sink: TokenSink;
   /** 最初に書いたトークンの期限です。 */
   expiresAt: number;
   /**
@@ -52,7 +82,9 @@ export function parseRefresherConfig(json: string): RefresherConfig {
 }
 
 /**
- * アクションの入口のスクリプトをもう1つ起動して、更新処理として切り離して動かします。
+ * `oidc-netrc`アクションの入口のスクリプトをもう1つ起動して、更新処理として切り離して動かします。
+ * 入口のスクリプトは`refresherEnv`があれば更新処理だけを行うので、
+ * 他のアクションから起動する時もこの入口を使います。
  * 標準出力を引き継ぐとランナーがステップの終わりに出力の終わりを待ってしまうので、
  * 出力はログファイルに向けます。
  * 起動したプロセスのPIDを返します。
@@ -68,9 +100,9 @@ export async function startRefresher(logPath: string, config: RefresherConfig): 
     });
     child.unref();
     if (child.pid == null) {
-      throw new Error("failed to start the netrc refresher");
+      throw new Error("failed to start the token refresher");
     }
-    info(`started the netrc refresher (pid ${child.pid})`);
+    info(`started the token refresher (pid ${child.pid})`);
     return child.pid;
   } finally {
     await log.close();
@@ -99,12 +131,12 @@ function scheduleRefresh(config: RefresherConfig, delay: number, clientErrors: n
   setTimeout(() => void refresh(config, clientErrors), delay);
 }
 
-/** トークンを取り直してnetrcを書き換え、次の取り直しを予約します。 */
+/** トークンを取り直して書く先を書き換え、次の取り直しを予約します。 */
 async function refresh(config: RefresherConfig, clientErrors: number): Promise<void> {
   try {
     // 失敗した時は`retryIntervalMs`の後に予約し直すので、ここでは再試行しません。
     const { token, expiresAt } = await fetchToken(config, 0);
-    await writeNetrc(config, token);
+    await writeToken(config.sink, token);
     log(`refreshed the token; it expires at ${new Date(expiresAt).toISOString()}`);
     scheduleRefresh(config, refreshDelay(expiresAt, Date.now()), 0);
   } catch (err) {

@@ -331,6 +331,18 @@ export async function writeNetrc(files: NetrcFiles, token: string): Promise<void
   await rename(tmp, files.netrcPath);
 }
 
+/**
+ * トークンだけを書いたファイルを書き換えます。
+ * `niks3`が`NIKS3_AUTH_TOKEN_FILE`で読む形で、末尾の空白は読む側が取り除きます。
+ * 読む側に書きかけのファイルを読ませないように、
+ * 一時ファイルに書いてからrenameで置き換えます。
+ */
+export async function writeTokenFile(file: string, token: string): Promise<void> {
+  const tmp = `${file}.tmp`;
+  await writeFileExclusive(tmp, `${token}\n`);
+  await rename(tmp, file);
+}
+
 /** `NIX_USER_CONF_FILES`が無い時にNixが読むユーザの設定ファイルです。 */
 export function defaultUserConfFiles(env: NodeJS.ProcessEnv, home: string): string {
   const configHome = env["XDG_CONFIG_HOME"] ?? path.join(home, ".config");
