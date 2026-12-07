@@ -295,7 +295,11 @@ Unlike the uploads behind the `post-build-hook`, a failed push fails nix-fast-bu
   nor a public key,
   and the nix-daemon answers the key with a warning on every connection,
   which adds up to hundreds of lines in one job.
-  On such a runner, set the substituter and its public key in the `nix.conf` of the nix-daemon.
+  On such a runner, set them in the `nix.conf` of the nix-daemon:
+  the substituter in `substituters`, and its public key in `trusted-public-keys`.
+  Listing the substituter only in `trusted-substituters` is not enough.
+  That setting lets an untrusted client turn the substituter on,
+  and with niks3-action not called, no client asks for it.
   When the nix-daemon trusts the runner user and only niks3-action does not,
   niks3-action is still called with its push turned off, since its settings take effect.
 - niks3-action also offers a script that prints a token,

@@ -213,7 +213,11 @@ runs:
     #   warning: ignoring the client-specified setting 'trusted-public-keys',
     #   because it is a restricted setting and you are not a trusted user
     #
-    # そのランナーでは、substituterと公開鍵はnix-daemonの側に設定しておく必要があります。
+    # そのランナーでは、nix-daemonの側の`substituters`と`trusted-public-keys`に、
+    # substituterと公開鍵を設定しておく必要があります。
+    # substituterを`trusted-substituters`に入れるだけでは使われません。
+    # それは信頼されないクライアントが送ったsubstituterを受け入れるための設定で、
+    # niks3-actionを呼ばなければ、送るクライアントが居ないためです。
     # nix-daemonが信頼しているかを答えなかった時は、これまで通り呼びます。
     - name: Setup niks3 cache
       if: steps.niks3-token.outputs.daemon-trusted != 'false'
