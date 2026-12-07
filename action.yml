@@ -202,14 +202,33 @@ runs:
         server-url: "${{ steps.niks3-endpoint.outputs.url }}"
 
     # OIDC認証を使うのでsecretは不要です。
+    #
+    # nix-daemonがランナーのユーザを信頼していない時は呼びません。
+    # その時はpushをスキップさせるので、niks3-actionに残る仕事は、
+    # substituterと公開鍵を足す設定を以降のステップの全ての`nix`へ渡すことだけです。
+    # 信頼されないクライアントは、nix-daemonが知らないsubstituterも公開鍵も足せません。
+    # 送った公開鍵は無視されて、nix-daemonへ繋ぐたびに以下の警告が出ます。
+    # 1つのジョブで数百行になり、ログが読めなくなります。
+    #
+    #   warning: ignoring the client-specified setting 'trusted-public-keys',
+    #   because it is a restricted setting and you are not a trusted user
+    #
+    # そのランナーでは、nix-daemonの側の`substituters`と`trusted-public-keys`に、
+    # substituterと公開鍵を設定しておく必要があります。
+    # substituterを`trusted-substituters`に入れるだけでは使われません。
+    # それは信頼されないクライアントが送ったsubstituterを受け入れるための設定で、
+    # niks3-actionを呼ばなければ、送るクライアントが居ないためです。
+    # nix-daemonが信頼しているかを答えなかった時は、これまで通り呼びます。
     - name: Setup niks3 cache
+      if: steps.niks3-token.outputs.daemon-trusted != 'false'
       uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
       with:
         server-url: "${{ steps.niks3-endpoint.outputs.url }}"
         niks3-bin: "${{ steps.niks3.outputs.bin }}"
         # フォークからのPRはキャッシュへのプッシュをスキップ。
         #
-        # `post-build-hook`でpushできない時もスキップします。
+        # nix-daemonは信頼しているのに`post-build-hook`でpushできない時もスキップします。
+        # nix-daemonがグループの指定で信頼している時などです。
         # その時のniks3-actionは、ジョブの前後で`/nix/store`を見比べて増えたパスを全てpushします。
         # ストアをホストや他のランナーと共有しているセルフホステッドランナーでは、
         # ジョブと無関係に増えたパスまでpushしてしまいます。

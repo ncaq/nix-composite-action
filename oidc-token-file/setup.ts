@@ -113,6 +113,24 @@ export function hookUsableOutput(use: HookUse): string {
   }
 }
 
+/**
+ * 出力`daemon-trusted`の値です。
+ * nix-daemonは、信頼しないクライアントが送った`extra-trusted-public-keys`のような設定を無視して、
+ * 接続のたびに警告を出します。
+ * 呼ぶ側が、無視されると分かっている設定を送らないようにするために使います。
+ * nix-daemonが答えない時は空にします。
+ */
+export function daemonTrustedOutput(trust: NixClientTrust): string {
+  switch (trust) {
+    case "trusted":
+      return "true";
+    case "untrusted":
+      return "false";
+    case "unknown":
+      return "";
+  }
+}
+
 /** トークンのファイルが要るかを判定して、理由をログに残します。 */
 function needsTokenFile(trust: NixClientTrust, seenAsTrusted: boolean, mode: Mode): boolean {
   if (mode === "always") {
@@ -207,10 +225,11 @@ export async function setup(): Promise<void> {
   const serverUrl = parseServerUrl(getInput("server-url"));
   const mode = parseMode(getInput("mode"));
 
-  // 呼ぶ側がniks3-actionのpushを止めるかを決められるように、
+  // 呼ぶ側がniks3-actionを呼ぶかと、pushを止めるかを決められるように、
   // トークンのファイルを書けるかに関わらず、先に出力します。
   const trust = await tryQueryNixClientTrust();
   const seenAsTrusted = await niks3ActionSeesTrustedUser();
+  await setOutput("daemon-trusted", daemonTrustedOutput(trust));
   await setOutput("hook-usable", hookUsableOutput(classifyHookUse(trust, seenAsTrusted)));
   if (!needsTokenFile(trust, seenAsTrusted, mode)) {
     return;

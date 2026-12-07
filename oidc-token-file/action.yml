@@ -17,6 +17,12 @@ inputs:
     default: "auto"
 
 outputs:
+  daemon-trusted:
+    description: >-
+      `true` when the nix-daemon trusts the runner user, `false` when it does not,
+      and empty when the nix-daemon does not say.
+      The nix-daemon ignores restricted settings such as `extra-trusted-public-keys`
+      from a client it does not trust, and warns about them on every connection.
   hook-usable:
     description: >-
       `true` when niks3-action can push through the post-build-hook.

@@ -63,6 +63,8 @@
 
             ./.editorconfig
             ./.gitignore
+            # `test/action-outputs.test.ts`が、参照しているステップの出力があるかを読みます。
+            ./action.yml
             ./eslint.config.ts
             ./tsconfig.json
             ./vite.config.ts

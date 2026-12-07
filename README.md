@@ -247,7 +247,7 @@ only through a group such as `@wheel`,
 or when the `nix.conf` the runner sees differs from the one of the nix-daemon.
 
 So when niks3-action cannot push through the `post-build-hook`,
-this action tells niks3-action not to push,
+this action keeps niks3-action from pushing,
 and lets the job push what it built, since only the job knows what that is.
 The `oidc-token-file` action in this repository,
 called by this action before niks3-action,
@@ -288,6 +288,20 @@ Unlike the uploads behind the `post-build-hook`, a failed push fails nix-fast-bu
   If the nix-daemon does not say whether it trusts the runner user
   while niks3-action takes the runner user as trusted,
   the action warns and leaves the decision to niks3-action.
+- When the nix-daemon does not trust the runner user, this action does not call niks3-action at all.
+  With its push turned off, all niks3-action would still do is
+  pass `extra-substituters` and `extra-trusted-public-keys` to every later `nix` command.
+  An untrusted client can add neither a substituter the nix-daemon does not already trust
+  nor a public key,
+  and the nix-daemon answers the key with a warning on every connection,
+  which adds up to hundreds of lines in one job.
+  On such a runner, set them in the `nix.conf` of the nix-daemon:
+  the substituter in `substituters`, and its public key in `trusted-public-keys`.
+  Listing the substituter only in `trusted-substituters` is not enough.
+  That setting lets an untrusted client turn the substituter on,
+  and with niks3-action not called, no client asks for it.
+  When the nix-daemon trusts the runner user and only niks3-action does not,
+  niks3-action is still called with its push turned off, since its settings take effect.
 - niks3-action also offers a script that prints a token,
   but `niks3` takes a script only as a command line flag,
   which tools that call `niks3` on their own, such as nix-fast-build, do not pass.
