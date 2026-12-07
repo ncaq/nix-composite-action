@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ncaq/nix-composite-action@v4.3.0
+      - uses: ncaq/nix-composite-action@v4.3.1
       - run: nix flake check
 ```
 
@@ -73,7 +73,7 @@ while the step adds a significant fixed time to every job.
 Set `free-disk-space: true` in workflows that run out of disk space.
 
 ```yaml
-- uses: ncaq/nix-composite-action@v4.3.0
+- uses: ncaq/nix-composite-action@v4.3.1
   with:
     free-disk-space: true
 ```
@@ -268,7 +268,7 @@ which is what the `post-build-hook` would have pushed.
 As always with niks3, a push includes the closure of each path.
 
 ```yaml
-- uses: ncaq/nix-composite-action@v4.3.0
+- uses: ncaq/nix-composite-action@v4.3.1
 - run: |
     if [[ -n "${NIKS3_SERVER_URL:-}" ]]; then
       nix-fast-build --skip-cached --niks3-server "$NIKS3_SERVER_URL" --push-build-closure
