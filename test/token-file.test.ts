@@ -268,12 +268,14 @@ async function withSetup(
   });
 }
 
-/** トークンのファイルを書かなかった時の、出力と環境変数とステップの成否を確かめます。 */
+/**
+ * トークンのファイルを書かなかった時の、出力と環境変数を確かめます。
+ * pushできないだけの時にステップを失敗させないことは、
+ * `withSetup`の中の`setup`が例外を投げずに終わることで確かめています。
+ */
 async function expectNoTokenFile(files: CommandFiles, hookUsable: string): Promise<void> {
   expect(await readCommandFile(files.output)).toEqual({ "hook-usable": hookUsable });
   expect(await readCommandFile(files.env)).toEqual({});
-  // pushできないだけなので、ステップは失敗させません。
-  expect(process.exitCode).toBeUndefined();
 }
 
 describe("setup", () => {

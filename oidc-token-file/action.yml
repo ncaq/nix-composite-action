@@ -23,7 +23,8 @@ outputs:
       `false` when it cannot, which is when the nix-daemon does not trust the runner user,
       or when `trusted-users` does not list the runner user by name
       so that niks3-action would scan the store instead.
-      Empty when the nix-daemon does not say whether it trusts the runner user.
+      Empty when `trusted-users` lists the runner user by name
+      but the nix-daemon does not say whether it trusts the runner user.
   token-file:
     description: >-
       Path of the token file, which is also exported as `NIKS3_AUTH_TOKEN_FILE`

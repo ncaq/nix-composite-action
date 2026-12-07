@@ -59,9 +59,9 @@ jobs:
 
 ## Outputs
 
-| Name               | Description                                                                           |
-| ------------------ | ------------------------------------------------------------------------------------- |
-| `niks3-token-file` | Token file for an explicit `niks3 push`, written only on untrusted runners; see below |
+| Name               | Description                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------------- |
+| `niks3-token-file` | Token file for an explicit `niks3 push`, written only when this action does not push; below |
 
 ## Behavior
 
@@ -142,9 +142,9 @@ Configured via [Mic92/niks3-action](https://github.com/Mic92/niks3-action)
 with OIDC authentication.
 This is the only writable cache.
 Cache push is automatically skipped for pull requests from forks.
-On runners whose user the nix-daemon does not trust,
+On runners where niks3-action cannot push through the `post-build-hook`,
 this action does not push either and leaves it to the job;
-see [Pushing from a runner the nix-daemon does not trust](#pushing-from-a-runner-the-nix-daemon-does-not-trust).
+see [Pushing where the post-build-hook cannot be used](#pushing-where-the-post-build-hook-cannot-be-used).
 
 The niks3 binary is built from this action's own flake
 and passed to niks3-action via `niks3-bin`,
@@ -226,7 +226,7 @@ Reading needs `id-token: write` in the job, as pushing does.
 Pull requests from forks get no OIDC token,
 so they cannot read such a cache, and the action warns about it.
 
-### Pushing from a runner the nix-daemon does not trust
+### Pushing where the post-build-hook cannot be used
 
 niks3-action pushes each derivation as it is built through a `post-build-hook`.
 The nix-daemon honors a `post-build-hook` only when it comes from a trusted user,
@@ -283,7 +283,8 @@ Unlike the uploads behind the `post-build-hook`, a failed push fails nix-fast-bu
 - The variables are set only in this case.
   Where niks3-action pushes through the `post-build-hook`, it already pushes every build,
   and pushing again would only repeat the work.
-  If the nix-daemon does not say whether it trusts the runner user,
+  If the nix-daemon does not say whether it trusts the runner user
+  while `trusted-users` lists the runner user by name,
   the action warns and leaves the decision to niks3-action.
 - niks3-action also offers a script that prints a token,
   but `niks3` takes a script only as a command line flag,

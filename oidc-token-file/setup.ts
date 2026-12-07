@@ -1,6 +1,6 @@
 // main stepです。
-// nix-daemonがランナーのユーザを信頼しているかを調べて出力します。
-// 信頼していなければ、トークンのファイルを書いて環境変数で知らせ、書き直しの処理を起動します。
+// niks3-actionが`post-build-hook`でpushできるかを調べて出力します。
+// できなければ、トークンのファイルを書いて環境変数で知らせ、書き直しの処理を起動します。
 
 import { access, constants } from "node:fs/promises";
 import * as os from "node:os";
