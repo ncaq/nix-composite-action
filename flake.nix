@@ -157,12 +157,39 @@
               ;
             # action.ymlからランナーの情報を表示するために参照します。
             # 利用側の全てのジョブで取得するため、クロージャを小さくします。
-            # nixpkgsの`fastfetch`は画像やGPUのAPIなどのライブラリを含めて約441MiBあり、
-            # それらを無効にした`minimal`でも補完スクリプトがpython3を参照して約214MiBあります。
-            # 補完は使わないので消して約49MiBにします。
+            # nixpkgsの`fastfetch`は画像やGPUのAPIなどの任意のライブラリを、
+            # `LD_LIBRARY_PATH`で渡すラッパーなので約431MiBあります。
+            # ラップしていない`fastfetch-unwrapped`も、
+            # 補完スクリプトがpython3を参照して約219MiBあります。
+            # 補完は使わないので消して約40MiBにします。
+            # `fastfetch-unwrapped`は任意のライブラリを実行時にdlopenするだけですが、
+            # 全ての機能を有効にしてビルドするため、
+            # EFLやImageMagickやZFSなどの大きなビルド時の依存を要求します。
+            # `gpu`モジュールはPCIでGPUが見つからない時にVulkanやOpenCLなどを試しますが、
+            # アクションはラッパーの無いバイナリを実行するので、
+            # それらのライブラリはどのみち読み込めません。
+            # 表示する他のモジュールは任意のライブラリを使いません。
+            # 外しても出力は変わらないので、
+            # ビルド入力から外して機能ごとビルドしないようにし、
+            # このリポジトリのCIやキャッシュを使えないランナーでのビルドを軽くします。
+            # 上流のCMakeは見つからない任意のライブラリの機能を無効にしてビルドを続けるため、
+            # `ENABLE_*`を個別に列挙して無効にする必要はありません。
             # cache.nixos.orgには無いので、
             # niks3と同じくこのリポジトリのCIがniks3-public.ncaq.netにpushしたものを取得します。
-            fastfetch = pkgs.fastfetch.minimal.overrideAttrs (old: {
+            fastfetch = pkgs.fastfetch-unwrapped.overrideAttrs (old: {
+              # 外すものではなく残すものを名前で列挙して上流の`buildInputs`から絞ります。
+              # 上流が任意のライブラリを足しても黙ってビルド時の依存が増えず、
+              # 残すyyjsonやmacOSのSDKの版の変更には追随できます。
+              buildInputs = lib.filter (
+                p:
+                lib.elem (lib.getName p) [
+                  "apple-sdk"
+                  "yyjson"
+                ]
+              ) old.buildInputs;
+              cmakeFlags = old.cmakeFlags ++ [
+                (lib.cmakeBool "BUILD_FLASHFETCH" false)
+              ];
               postInstall = (old.postInstall or "") + ''
                 rm -r "$out/share/bash-completion" "$out/share/zsh" "$out/share/fish"
               '';

@@ -107,8 +107,15 @@ prints the runner's OS, host, BIOS, CPU, GPU, memory, and disk information.
 The host and BIOS lines are a clue to which cloud the runner came from.
 
 Since every job fetches fastfetch,
-the flake builds it from `fastfetch.minimal` of nixpkgs without the shell completions,
-which shrinks the closure from about 441 MiB to about 49 MiB.
+the flake builds it from `fastfetch-unwrapped` of nixpkgs without the shell completions,
+which shrinks the closure from about 431 MiB to about 40 MiB.
+It also leaves out the optional libraries from the build inputs,
+so that fastfetch is built without the corresponding features
+instead of pulling large build dependencies such as EFL, ImageMagick, and ZFS.
+This does not change the output.
+Only the GPU module would use some of them, such as Vulkan and OpenCL,
+as a fallback when PCI detection finds no GPU,
+but the action runs the binary without the nixpkgs wrapper that makes them loadable anyway.
 Like niks3, the build is not on `cache.nixos.org`
 and is substituted from `https://niks3-public.ncaq.net`,
 populated by the CI of this repository.
