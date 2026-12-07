@@ -10,6 +10,7 @@ import { hasErrorCode } from "../oidc-netrc/netrc.ts";
 import { post } from "../oidc-token-file/post.ts";
 import {
   classifyHookUse,
+  daemonTrustedOutput,
   hookUsableOutput,
   listsTrustedUser,
   setup,
@@ -67,6 +68,18 @@ describe("hookUsableOutput", () => {
   // 呼ぶ側は`false`の時だけniks3-actionのpushを止めます。
   test("is empty when it could not be determined", () => {
     expect(hookUsableOutput("unknown")).toBe("");
+  });
+});
+
+describe("daemonTrustedOutput", () => {
+  test("tells whether the nix-daemon trusts the runner user", () => {
+    expect(daemonTrustedOutput("trusted")).toBe("true");
+    expect(daemonTrustedOutput("untrusted")).toBe("false");
+  });
+
+  // 呼ぶ側は`false`の時だけniks3-actionを呼ぶのをやめます。
+  test("is empty when the nix-daemon gives no answer", () => {
+    expect(daemonTrustedOutput("unknown")).toBe("");
   });
 });
 
@@ -273,10 +286,20 @@ async function withSetup(
  * pushできないだけの時にステップを失敗させないことは、
  * `withSetup`の中の`setup`が例外を投げずに終わることで確かめています。
  */
-async function expectNoTokenFile(files: CommandFiles, hookUsable: string): Promise<void> {
-  expect(await readCommandFile(files.output)).toEqual({ "hook-usable": hookUsable });
+async function expectNoTokenFile(
+  files: CommandFiles,
+  outputs: { "daemon-trusted": string; "hook-usable": string },
+): Promise<void> {
+  expect(await readCommandFile(files.output)).toEqual(outputs);
   expect(await readCommandFile(files.env)).toEqual({});
 }
+
+/** nix-daemonが信頼していて、niks3-actionが`post-build-hook`でpushできる時の出力です。 */
+const usableOutputs = { "daemon-trusted": "true", "hook-usable": "true" } as const;
+/** nix-daemonが信頼していない時の出力です。 */
+const untrustedOutputs = { "daemon-trusted": "false", "hook-usable": "false" } as const;
+/** nix-daemonが信頼しているかを答えない時の出力です。 */
+const unknownOutputs = { "daemon-trusted": "", "hook-usable": "" } as const;
 
 describe("setup", () => {
   // 検査に関係しないワークフローコマンドの出力を抑えます。
@@ -296,6 +319,8 @@ describe("setup", () => {
       async ({ dir, files, server }) => {
         const output = await readCommandFile(files.output);
         const tokenPath = output["token-file"] ?? "";
+        // 呼ぶ側は、無視される設定を送るだけになるniks3-actionを呼びません。
+        expect(output["daemon-trusted"]).toBe("false");
         expect(output["hook-usable"]).toBe("false");
         expect(tokenPath.startsWith(`${dir}/`)).toBe(true);
         expect(await readCommandFile(files.env)).toEqual({
@@ -344,6 +369,8 @@ describe("setup", () => {
         },
         async ({ files }) => {
           const output = await readCommandFile(files.output);
+          // nix-daemonは設定を受け入れるので、呼ぶ側はniks3-actionを呼んでpushだけを止めます。
+          expect(output["daemon-trusted"]).toBe("true");
           expect(output["hook-usable"]).toBe("false");
           expect(await readFile(output["token-file"] ?? "", "utf8")).toBe(`${token}\n`);
         },
@@ -355,7 +382,7 @@ describe("setup", () => {
     await withSetup(
       { fakeNix: trustedRunner, handler: respond(makeIdToken()) },
       async ({ dir, files, server }) => {
-        await expectNoTokenFile(files, "true");
+        await expectNoTokenFile(files, usableOutputs);
         // niks3-actionが`post-build-hook`でpushするので、トークンは取得しません。
         expect(server.requests).toHaveLength(0);
         // 作業ディレクトリも作りません。
@@ -383,7 +410,7 @@ describe("setup", () => {
       { fakeNix: untrustedRunner, handler: respond(makeIdToken()), withIdToken: false },
       async ({ files, server }) => {
         // 走査方式のpushは止めさせるので、`post-build-hook`を使えないことは出力します。
-        await expectNoTokenFile(files, "false");
+        await expectNoTokenFile(files, untrustedOutputs);
         expect(server.requests).toHaveLength(0);
       },
     );
@@ -396,7 +423,7 @@ describe("setup", () => {
         handler: respond(makeIdToken()),
       },
       async ({ files, server }) => {
-        await expectNoTokenFile(files, "");
+        await expectNoTokenFile(files, unknownOutputs);
         expect(server.requests).toHaveLength(0);
       },
     );
@@ -409,7 +436,7 @@ describe("setup", () => {
         handler: respond(makeIdToken()),
       },
       async ({ files }) => {
-        await expectNoTokenFile(files, "");
+        await expectNoTokenFile(files, unknownOutputs);
       },
     );
   });
@@ -424,7 +451,7 @@ describe("setup", () => {
         }, respondToken(makeIdToken())),
       },
       async ({ files }) => {
-        await expectNoTokenFile(files, "false");
+        await expectNoTokenFile(files, untrustedOutputs);
       },
     );
   });
@@ -436,7 +463,7 @@ describe("setup", () => {
         handler: route(respondCacheConfig(""), respondToken(makeIdToken())),
       },
       async ({ files, server }) => {
-        await expectNoTokenFile(files, "false");
+        await expectNoTokenFile(files, untrustedOutputs);
         // audienceが無ければ、トークンは取得しません。
         expect(server.requests).toHaveLength(1);
       },
@@ -452,7 +479,7 @@ describe("setup", () => {
         }),
       },
       async ({ files }) => {
-        await expectNoTokenFile(files, "false");
+        await expectNoTokenFile(files, untrustedOutputs);
       },
     );
   });

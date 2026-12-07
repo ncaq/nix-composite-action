@@ -186,9 +186,14 @@ jobs:
           mode: always
       - name: Check outputs
         env:
+          DAEMON_TRUSTED: ${{ steps.token-file.outputs.daemon-trusted }}
           HOOK_USABLE: ${{ steps.token-file.outputs.hook-usable }}
           TOKEN_FILE: ${{ steps.token-file.outputs.token-file }}
         run: |
+          if [[ "$DAEMON_TRUSTED" != "true" ]]; then
+            echo "::error::unexpected daemon-trusted output on a GitHub-hosted runner: '$DAEMON_TRUSTED'"
+            exit 1
+          fi
           if [[ "$HOOK_USABLE" != "true" ]]; then
             echo "::error::unexpected hook-usable output on a GitHub-hosted runner: '$HOOK_USABLE'"
             exit 1
