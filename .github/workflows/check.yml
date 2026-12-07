@@ -70,12 +70,7 @@ jobs:
           out="$(nix build --no-update-lock-file --no-link --print-out-paths '.#niks3' '.#fastfetch' | tr '\n' ' ')"
           OUT_PATHS="$out" "$hook"
           echo "out=$out" >> "$GITHUB_OUTPUT"
-      - run: >-
-          nix run '.#nix-fast-build' --
-          --option eval-cache false
-          --no-link
-          --skip-cached
-          --no-nom
+      - run: nix run '.#nix-fast-build' -- --skip-cached
       # フックはアップロードデーモンのキューに積むだけなので、
       # pushしたパスが実際にキャッシュに届いたことを検証します。
       # デーモンはキューに積まれるとすぐにアップロードを始めますが、
