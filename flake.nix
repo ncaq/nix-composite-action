@@ -177,12 +177,16 @@
             # cache.nixos.orgには無いので、
             # niks3と同じくこのリポジトリのCIがniks3-public.ncaq.netにpushしたものを取得します。
             fastfetch = pkgs.fastfetch-unwrapped.overrideAttrs (old: {
-              buildInputs = [
-                pkgs.yyjson
-              ]
-              ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
-                pkgs.apple-sdk_15
-              ];
+              # 外すものではなく残すものを名前で列挙して上流の`buildInputs`から絞ります。
+              # 上流が任意のライブラリを足しても黙ってビルド時の依存が増えず、
+              # 残すyyjsonやmacOSのSDKの版の変更には追随できます。
+              buildInputs = lib.filter (
+                p:
+                lib.elem (lib.getName p) [
+                  "apple-sdk"
+                  "yyjson"
+                ]
+              ) old.buildInputs;
               cmakeFlags = old.cmakeFlags ++ [
                 (lib.cmakeBool "BUILD_FLASHFETCH" false)
               ];
