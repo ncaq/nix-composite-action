@@ -180,14 +180,16 @@ runs:
       with:
         server-url: "${{ steps.niks3-endpoint.outputs.url }}"
 
-    # nix-daemonがランナーのユーザを信頼しているかを調べます。
+    # niks3-actionが`post-build-hook`でpushできるかを調べます。
     # nix-daemonは信頼したユーザから送られた`post-build-hook`しか受け入れないので、
     # 信頼されていないランナーでは、niks3-actionはビルドのたびにpushする方式を使えません。
+    # nix-daemonが信頼していても、niks3-actionは`trusted-users`に並ぶ名前しか見ないので、
+    # グループの指定で信頼されているランナーでは、やはりこの方式を使いません。
     # その時は、ジョブが自分でビルドしたものを`niks3 push`でpushできるように、
     # OIDCトークンを書いたファイルを用意して、
     # `NIKS3_SERVER_URL`と`NIKS3_AUTH_TOKEN_FILE`で以降のステップへ知らせます。
     # トークンは約5分で切れるので、切れる前にバックグラウンドで書き直し続けます。
-    # 信頼されているランナーでは、調べた結果を出力するだけです。
+    # `post-build-hook`でpushできるランナーでは、調べた結果を出力するだけです。
     - name: Setup niks3 explicit push authentication
       id: niks3-token
       uses: $/oidc-token-file
@@ -202,15 +204,15 @@ runs:
         niks3-bin: "${{ steps.niks3.outputs.bin }}"
         # フォークからのPRはキャッシュへのプッシュをスキップ。
         #
-        # nix-daemonがランナーのユーザを信頼していない時もスキップします。
+        # `post-build-hook`でpushできない時もスキップします。
         # その時のniks3-actionは、ジョブの前後で`/nix/store`を見比べて増えたパスを全てpushします。
         # ストアをホストや他のランナーと共有しているセルフホステッドランナーでは、
         # ジョブと無関係に増えたパスまでpushしてしまいます。
         # 何をpushするかを知っているのはジョブなので、上のステップが用意したトークンでジョブにpushさせます。
-        # 信頼しているかを調べられなかった時は、スキップせずにniks3-actionの判断に任せます。
+        # nix-daemonが信頼しているかを答えなかった時は、スキップせずにniks3-actionの判断に任せます。
         skip-push: ${{ (github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name != github.repository) ||
-          steps.niks3-token.outputs.trusted == 'false' }}
+          steps.niks3-token.outputs.hook-usable == 'false' }}
         # アップロードが終わらないうちにデーモンを殺すとキャッシュが欠落します。
         # 重いビルドほどアップロード量が多くてタイムアウトしやすく、
         # そしてそういうビルドほどキャッシュが欠落した時の再ビルドコストが高いため、

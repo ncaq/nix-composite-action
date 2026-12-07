@@ -54,6 +54,9 @@ export function classifyNixClientTrust(storeInfo: unknown): NixClientTrust {
 /**
  * nix-daemonがこのユーザを信頼しているかを返します。
  * 判定はnix-daemon自身の答えに従うので、`trusted-users`のグループの指定なども反映されます。
+ * niks3-actionはクライアントの設定の`trusted-users`に並ぶ名前だけを見るので、
+ * この答えと食い違うことがあります。
+ * 食い違いの扱いは`oidc-token-file/setup.ts`に書いています。
  */
 export async function queryNixClientTrust(): Promise<NixClientTrust> {
   return classifyNixClientTrust(await nixStoreInfo());

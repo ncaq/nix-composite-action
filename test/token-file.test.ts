@@ -1,24 +1,72 @@
+import { accessSync, constants } from "node:fs";
 import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import type * as http from "node:http";
+import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { hasErrorCode } from "../oidc-netrc/netrc.ts";
 import { post } from "../oidc-token-file/post.ts";
-import { setup, trustedOutput } from "../oidc-token-file/setup.ts";
+import {
+  classifyHookUse,
+  hookUsableOutput,
+  listsTrustedUser,
+  setup,
+} from "../oidc-token-file/setup.ts";
 import type { TestServer } from "./helper.ts";
-import { makeJwt, requestUrl, respondJson, withServer, withTempDir } from "./helper.ts";
+import {
+  makeJwt,
+  requestUrl,
+  respondJson,
+  respondStatus,
+  withServer,
+  withTempDir,
+} from "./helper.ts";
 
-describe("trustedOutput", () => {
-  test("tells whether the nix-daemon trusts the runner user", () => {
-    expect(trustedOutput("trusted")).toBe("true");
-    expect(trustedOutput("untrusted")).toBe("false");
+describe("listsTrustedUser", () => {
+  test("finds the user name or the wildcard", () => {
+    expect(listsTrustedUser("root runner", "runner")).toBe(true);
+    expect(listsTrustedUser("root *", "runner")).toBe(true);
+    expect(listsTrustedUser("root", "runner")).toBe(false);
+  });
+
+  // niks3-actionはグループの指定を見ないので、同じく見ません。
+  test("does not take a group as the user", () => {
+    expect(listsTrustedUser("root @runner @wheel", "runner")).toBe(false);
+  });
+});
+
+describe("classifyHookUse", () => {
+  test("is usable only when both the nix-daemon and niks3-action see the user as trusted", () => {
+    expect(classifyHookUse("trusted", true)).toBe("usable");
+  });
+
+  test("is unusable when the nix-daemon ignores the hook", () => {
+    expect(classifyHookUse("untrusted", true)).toBe("unusable");
+    expect(classifyHookUse("untrusted", false)).toBe("unusable");
+  });
+
+  // nix-daemonがグループの指定で信頼している時に起きます。
+  test("is unusable when niks3-action would scan the store", () => {
+    expect(classifyHookUse("trusted", false)).toBe("unusable");
+    expect(classifyHookUse("unknown", false)).toBe("unusable");
+  });
+
+  test("is unknown when only the nix-daemon gives no answer", () => {
+    expect(classifyHookUse("unknown", true)).toBe("unknown");
+  });
+});
+
+describe("hookUsableOutput", () => {
+  test("tells whether niks3-action can push through the hook", () => {
+    expect(hookUsableOutput("usable")).toBe("true");
+    expect(hookUsableOutput("unusable")).toBe("false");
   });
 
   // 呼ぶ側は`false`の時だけniks3-actionのpushを止めます。
-  test("is empty when the trust could not be determined", () => {
-    expect(trustedOutput("unknown")).toBe("");
+  test("is empty when it could not be determined", () => {
+    expect(hookUsableOutput("unknown")).toBe("");
   });
 });
 
@@ -26,24 +74,52 @@ describe("trustedOutput", () => {
 const audience = "https://cache.example.com" as const;
 /** ランナーがトークンの発行元へのリクエストに使わせるトークンです。 */
 const requestToken = "request-token" as const;
+/** テストを動かしているユーザの名前です。 */
+const username = os.userInfo().username;
+/** テストを動かしているユーザが、ストアに直接書けるかです。 */
+const storeIsWritable = ((): boolean => {
+  try {
+    accessSync("/nix/store", constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 /** 5分後に切れるOIDCトークンを作ります。 */
 function makeIdToken(): string {
   return makeJwt({ aud: audience, exp: Math.floor(Date.now() / 1000) + 300 } as const);
 }
 
-/** niks3サーバの`/api/cache-config`と、OIDCトークンの発行元の代わりをします。 */
-function respond(token: string) {
-  return (req: http.IncomingMessage, res: http.ServerResponse): void => {
-    if (req.url?.startsWith("/api/cache-config") === true) {
-      respondJson(res, {
-        substituter_url: "https://cache.example.com",
-        oidc_audience: audience,
-      } as const);
-      return;
-    }
+type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
+
+/** `/api/cache-config`かどうかでリクエストを振り分けます。 */
+function route(cacheConfig: Handler, token: Handler): Handler {
+  return (req, res) => {
+    (req.url?.startsWith("/api/cache-config") === true ? cacheConfig : token)(req, res);
+  };
+}
+
+/** niks3サーバの`/api/cache-config`の代わりに、`oidcAudience`を案内します。 */
+function respondCacheConfig(oidcAudience: string): Handler {
+  return (_req, res) => {
+    respondJson(res, {
+      substituter_url: "https://cache.example.com",
+      oidc_audience: oidcAudience,
+    } as const);
+  };
+}
+
+/** OIDCトークンの発行元の代わりに、`token`を返します。 */
+function respondToken(token: string): Handler {
+  return (_req, res) => {
     respondJson(res, { value: token } as const);
   };
+}
+
+/** niks3サーバとOIDCトークンの発行元の代わりを、どちらも成功させます。 */
+function respond(token: string): Handler {
+  return route(respondCacheConfig(audience), respondToken(token));
 }
 
 /** ランナーがステップへ渡すファイルコマンドのファイルです。 */
@@ -53,15 +129,37 @@ interface CommandFiles {
   state: string;
 }
 
-/**
- * `nix store info --json`に`storeInfo`を答える代わりの`nix`を置いて、
- * ランナーがステップへ渡す環境変数を用意します。
- */
-async function prepareRunner(dir: string, storeInfo: object): Promise<CommandFiles> {
+/** 代わりの`nix`の答えです。 */
+interface FakeNix {
+  /** `nix store info --json`の出力です。`undefined`なら`nix`を失敗させます。 */
+  storeInfo: object | undefined;
+  /** `nix config show trusted-users`の出力です。 */
+  trustedUsers: string;
+}
+
+/** nix-daemonがユーザを信頼していて、`trusted-users`に名前も並んでいるランナーです。 */
+const trustedRunner = { storeInfo: { trusted: true }, trustedUsers: `root ${username}` } as const;
+/** nix-daemonがユーザを信頼していないランナーです。 */
+const untrustedRunner = { storeInfo: { trusted: false }, trustedUsers: "root" } as const;
+
+/** 代わりの`nix`を置いて、ランナーがステップへ渡す環境変数を用意します。 */
+async function prepareRunner(dir: string, fakeNix: FakeNix): Promise<CommandFiles> {
   const bin = path.join(dir, "bin");
   const nix = path.join(bin, "nix");
   await mkdir(bin);
-  await writeFile(nix, `#!/bin/sh\necho '${JSON.stringify(storeInfo)}'\n`);
+  const storeInfo =
+    fakeNix.storeInfo == null ? "exit 1" : `echo '${JSON.stringify(fakeNix.storeInfo)}'`;
+  await writeFile(
+    nix,
+    [
+      "#!/bin/sh",
+      'case "$1" in',
+      `  store) ${storeInfo} ;;`,
+      `  config) echo '${fakeNix.trustedUsers}' ;;`,
+      "esac",
+      "",
+    ].join("\n"),
+  );
   await chmod(nix, 0o755);
   const files = {
     output: path.join(dir, "output"),
@@ -77,10 +175,10 @@ async function prepareRunner(dir: string, storeInfo: object): Promise<CommandFil
   return files;
 }
 
-/** OIDCトークンが発行されるジョブの環境変数と、アクションの入力を用意します。 */
-function stubJob(server: TestServer, withIdToken: boolean): void {
+/** アクションの入力と、OIDCトークンが発行されるジョブの環境変数を用意します。 */
+function stubJob(server: TestServer, withIdToken: boolean, mode = "auto"): void {
   vi.stubEnv("INPUT_SERVER-URL", server.url.href);
-  vi.stubEnv("INPUT_MODE", "auto");
+  vi.stubEnv("INPUT_MODE", mode);
   vi.stubEnv("ACTIONS_ID_TOKEN_REQUEST_URL", withIdToken ? new URL("/token", server.url).href : "");
   vi.stubEnv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", withIdToken ? requestToken : "");
 }
@@ -136,6 +234,48 @@ async function exists(file: string): Promise<boolean> {
   }
 }
 
+/**
+ * `setup`が起動した更新処理が残っていれば止めます。
+ * 更新処理は切り離して動くので、テストが途中で失敗すると、
+ * 閉じたテストサーバへ取り直しを試み続けるプロセスが残ってしまいます。
+ */
+async function killStartedRefresher(files: CommandFiles): Promise<void> {
+  const pid = Number.parseInt((await readCommandFile(files.state))["daemonPid"] ?? "", 10);
+  if (pid > 0 && isAlive(pid)) {
+    process.kill(pid, "SIGKILL");
+  }
+}
+
+/**
+ * 代わりのランナーとサーバを用意して`setup`を実行し、結果を`check`に渡します。
+ * 終わったら、起動した更新処理を止めます。
+ */
+async function withSetup(
+  options: { fakeNix: FakeNix; handler: Handler; withIdToken?: boolean; mode?: string },
+  check: (context: { dir: string; files: CommandFiles; server: TestServer }) => Promise<void>,
+): Promise<void> {
+  await withTempDir(async (dir) => {
+    await withServer(options.handler, async (server) => {
+      const files = await prepareRunner(dir, options.fakeNix);
+      stubJob(server, options.withIdToken ?? true, options.mode);
+      try {
+        await setup();
+        await check({ dir, files, server });
+      } finally {
+        await killStartedRefresher(files);
+      }
+    });
+  });
+}
+
+/** トークンのファイルを書かなかった時の、出力と環境変数とステップの成否を確かめます。 */
+async function expectNoTokenFile(files: CommandFiles, hookUsable: string): Promise<void> {
+  expect(await readCommandFile(files.output)).toEqual({ "hook-usable": hookUsable });
+  expect(await readCommandFile(files.env)).toEqual({});
+  // pushできないだけなので、ステップは失敗させません。
+  expect(process.exitCode).toBeUndefined();
+}
+
 describe("setup", () => {
   // 検査に関係しないワークフローコマンドの出力を抑えます。
   beforeEach(() => {
@@ -148,17 +288,13 @@ describe("setup", () => {
   });
 
   test("keeps a token file for later steps on an untrusted runner", async () => {
-    await withTempDir(async (dir) => {
-      const token = makeIdToken();
-      await withServer(respond(token), async (server) => {
-        const files = await prepareRunner(dir, { trusted: false } as const);
-        stubJob(server, true);
-
-        await setup();
-
+    const token = makeIdToken();
+    await withSetup(
+      { fakeNix: untrustedRunner, handler: respond(token) },
+      async ({ dir, files, server }) => {
         const output = await readCommandFile(files.output);
         const tokenPath = output["token-file"] ?? "";
-        expect(output["trusted"]).toBe("false");
+        expect(output["hook-usable"]).toBe("false");
         expect(tokenPath.startsWith(`${dir}/`)).toBe(true);
         expect(await readCommandFile(files.env)).toEqual({
           NIKS3_SERVER_URL: server.url.href,
@@ -187,56 +323,135 @@ describe("setup", () => {
 
         await waitUntil(() => !isAlive(pid));
         expect(await exists(tokenPath)).toBe(false);
-      });
-    });
+      },
+    );
   });
 
-  test("only reports the trust when the nix-daemon trusts the runner", async () => {
-    await withTempDir(async (dir) => {
-      await withServer(respond(makeIdToken()), async (server) => {
-        const files = await prepareRunner(dir, { trusted: true } as const);
-        stubJob(server, true);
+  // nix-daemonがグループの指定で信頼していると、niks3-actionは走査方式に切り替えます。
+  // ストアに直接書ける時は、niks3-actionは`trusted-users`を見ずに信頼されていると見るので、
+  // この食い違いは起きません。Nixのサンドボックスの中がそうなので、そこでは試せません。
+  // 判定そのものは`classifyHookUse`と`listsTrustedUser`のテストが、サンドボックスの中でも確かめます。
+  test.skipIf(storeIsWritable)(
+    "keeps a token file when only niks3-action sees the runner as untrusted",
+    async () => {
+      const token = makeIdToken();
+      await withSetup(
+        {
+          fakeNix: { storeInfo: { trusted: true }, trustedUsers: "root @wheel" },
+          handler: respond(token),
+        },
+        async ({ files }) => {
+          const output = await readCommandFile(files.output);
+          expect(output["hook-usable"]).toBe("false");
+          expect(await readFile(output["token-file"] ?? "", "utf8")).toBe(`${token}\n`);
+        },
+      );
+    },
+  );
 
-        await setup();
-
-        expect(await readCommandFile(files.output)).toEqual({ trusted: "true" } as const);
-        expect(await readCommandFile(files.env)).toEqual({});
+  test("only reports that the hook is usable on a trusted runner", async () => {
+    await withSetup(
+      { fakeNix: trustedRunner, handler: respond(makeIdToken()) },
+      async ({ dir, files, server }) => {
+        await expectNoTokenFile(files, "true");
         // niks3-actionが`post-build-hook`でpushするので、トークンは取得しません。
         expect(server.requests).toHaveLength(0);
         // 作業ディレクトリも作りません。
         expect((await readdir(dir)).toSorted()).toEqual(["bin", "env", "output", "state"]);
-      });
-    });
+      },
+    );
+  });
+
+  // CIがGitHubホステッドのランナーでこのアクションを検査するための指定です。
+  test("writes the token file on a trusted runner when the mode is always", async () => {
+    const token = makeIdToken();
+    await withSetup(
+      { fakeNix: trustedRunner, handler: respond(token), mode: "always" },
+      async ({ files }) => {
+        const output = await readCommandFile(files.output);
+        // niks3-actionのpushは止めさせません。
+        expect(output["hook-usable"]).toBe("true");
+        expect(await readFile(output["token-file"] ?? "", "utf8")).toBe(`${token}\n`);
+      },
+    );
   });
 
   test("writes no token file in a job that gets no OIDC token", async () => {
-    await withTempDir(async (dir) => {
-      await withServer(respond(makeIdToken()), async (server) => {
-        const files = await prepareRunner(dir, { trusted: false } as const);
-        stubJob(server, false);
-
-        await setup();
-
-        // 走査方式のpushは止めさせるので、信頼されていないことは出力します。
-        expect(await readCommandFile(files.output)).toEqual({ trusted: "false" } as const);
-        expect(await readCommandFile(files.env)).toEqual({});
+    await withSetup(
+      { fakeNix: untrustedRunner, handler: respond(makeIdToken()), withIdToken: false },
+      async ({ files, server }) => {
+        // 走査方式のpushは止めさせるので、`post-build-hook`を使えないことは出力します。
+        await expectNoTokenFile(files, "false");
         expect(server.requests).toHaveLength(0);
-      });
-    });
+      },
+    );
   });
 
   test("leaves the push to niks3-action when the trust is unknown", async () => {
-    await withTempDir(async (dir) => {
-      await withServer(respond(makeIdToken()), async (server) => {
-        const files = await prepareRunner(dir, { url: "daemon" } as const);
-        stubJob(server, true);
-
-        await setup();
-
-        expect(await readCommandFile(files.output)).toEqual({ trusted: "" } as const);
-        expect(await readCommandFile(files.env)).toEqual({});
+    await withSetup(
+      {
+        fakeNix: { storeInfo: { url: "daemon" }, trustedUsers: `root ${username}` },
+        handler: respond(makeIdToken()),
+      },
+      async ({ files, server }) => {
+        await expectNoTokenFile(files, "");
         expect(server.requests).toHaveLength(0);
-      });
-    });
+      },
+    );
+  });
+
+  test("leaves the push to niks3-action when nix cannot tell the trust", async () => {
+    await withSetup(
+      {
+        fakeNix: { storeInfo: undefined, trustedUsers: `root ${username}` },
+        handler: respond(makeIdToken()),
+      },
+      async ({ files }) => {
+        await expectNoTokenFile(files, "");
+      },
+    );
+  });
+
+  test("continues without a token file when the server gives no cache-config", async () => {
+    await withSetup(
+      {
+        fakeNix: untrustedRunner,
+        // 再試行しても結果が変わらないエラーにして、再試行を待たせません。
+        handler: route((_req, res) => {
+          respondStatus(res, 404);
+        }, respondToken(makeIdToken())),
+      },
+      async ({ files }) => {
+        await expectNoTokenFile(files, "false");
+      },
+    );
+  });
+
+  test("continues without a token file when the server has no OIDC audience", async () => {
+    await withSetup(
+      {
+        fakeNix: untrustedRunner,
+        handler: route(respondCacheConfig(""), respondToken(makeIdToken())),
+      },
+      async ({ files, server }) => {
+        await expectNoTokenFile(files, "false");
+        // audienceが無ければ、トークンは取得しません。
+        expect(server.requests).toHaveLength(1);
+      },
+    );
+  });
+
+  test("continues without a token file when the token endpoint rejects the request", async () => {
+    await withSetup(
+      {
+        fakeNix: untrustedRunner,
+        handler: route(respondCacheConfig(audience), (_req, res) => {
+          respondStatus(res, 403);
+        }),
+      },
+      async ({ files }) => {
+        await expectNoTokenFile(files, "false");
+      },
+    );
   });
 });

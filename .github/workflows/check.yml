@@ -175,21 +175,22 @@ jobs:
           # niks3とfastfetchをniks3-public.ncaq.netから取得するために、flakeの設定を受け入れます。
           extra_nix_config: |
             accept-flake-config = true
-      # GitHubホステッドのランナーではnix-daemonがランナーのユーザを信頼しているので、
-      # `auto`のままだと信頼していることを出力するだけで何も書きません。
-      # `mode: always`で、信頼されていない時と同じようにトークンのファイルを書かせます。
+      # GitHubホステッドのランナーでは、nix-daemonがランナーのユーザを信頼していて、
+      # `trusted-users`にも名前が並んでいるので、niks3-actionは`post-build-hook`でpushできます。
+      # `auto`のままだと、それを出力するだけで何も書きません。
+      # `mode: always`で、pushできない時と同じようにトークンのファイルを書かせます。
       - uses: $/oidc-token-file
         id: token-file
         with:
           server-url: https://niks3-public.ncaq.net
           mode: always
-      - name: Check trust output
+      - name: Check outputs
         env:
-          TRUSTED: ${{ steps.token-file.outputs.trusted }}
+          HOOK_USABLE: ${{ steps.token-file.outputs.hook-usable }}
           TOKEN_FILE: ${{ steps.token-file.outputs.token-file }}
         run: |
-          if [[ "$TRUSTED" != "true" ]]; then
-            echo "::error::unexpected trusted output on a GitHub-hosted runner: '$TRUSTED'"
+          if [[ "$HOOK_USABLE" != "true" ]]; then
+            echo "::error::unexpected hook-usable output on a GitHub-hosted runner: '$HOOK_USABLE'"
             exit 1
           fi
           if [[ "$TOKEN_FILE" != "$NIKS3_AUTH_TOKEN_FILE" ]]; then

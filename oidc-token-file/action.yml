@@ -3,7 +3,7 @@ author: ncaq
 description: >-
   Keep a file with a fresh GitHub OIDC token
   so that a job can push to a niks3 cache explicitly
-  when the nix-daemon does not trust the runner user.
+  when niks3-action cannot push through the post-build-hook.
 
 inputs:
   server-url:
@@ -11,17 +11,19 @@ inputs:
     required: true
   mode:
     description: >-
-      `auto` writes the token file only when the nix-daemon does not trust the runner user,
-      which is when niks3-action cannot push through the post-build-hook.
-      `always` writes it regardless, which is for testing this action on a runner whose user is trusted.
+      `auto` writes the token file only when niks3-action cannot push through the post-build-hook.
+      `always` writes it regardless, which is for testing this action on a runner where it can.
     required: false
     default: "auto"
 
 outputs:
-  trusted:
+  hook-usable:
     description: >-
-      `true` when the nix-daemon trusts the runner user, `false` when it does not,
-      and empty when that could not be determined.
+      `true` when niks3-action can push through the post-build-hook.
+      `false` when it cannot, which is when the nix-daemon does not trust the runner user,
+      or when `trusted-users` does not list the runner user by name
+      so that niks3-action would scan the store instead.
+      Empty when the nix-daemon does not say whether it trusts the runner user.
   token-file:
     description: >-
       Path of the token file, which is also exported as `NIKS3_AUTH_TOKEN_FILE`
