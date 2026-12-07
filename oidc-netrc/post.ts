@@ -33,37 +33,50 @@ async function readRefresherPid(pidPath: string): Promise<number | undefined> {
 export async function stopRefresher(pid: number, pidPath: string): Promise<void> {
   const runningPid = await readRefresherPid(pidPath);
   if (runningPid == null) {
-    info(`the netrc refresher (pid ${pid}) had already exited`);
+    info(`the token refresher (pid ${pid}) had already exited`);
     return;
   }
   if (runningPid !== pid) {
     warning(
-      `not stopping the netrc refresher because its pid file has ${runningPid} instead of ${pid}`,
+      `not stopping the token refresher because its pid file has ${runningPid} instead of ${pid}`,
     );
     return;
   }
   try {
     process.kill(pid, "SIGTERM");
-    info(`stopped the netrc refresher (pid ${pid})`);
+    info(`stopped the token refresher (pid ${pid})`);
   } catch (err) {
     if (hasErrorCode(err, "ESRCH")) {
-      info(`the netrc refresher (pid ${pid}) had already exited`);
+      info(`the token refresher (pid ${pid}) had already exited`);
     } else {
-      warning(`could not stop the netrc refresher (pid ${pid}): ${errorMessage(err)}`);
+      warning(`could not stop the token refresher (pid ${pid}): ${errorMessage(err)}`);
     }
   }
   await rm(pidPath, { force: true } as const);
 }
 
-async function showRefresherLog(): Promise<void> {
+/**
+ * 保存した状態を見て、更新処理が動いていれば止めます。
+ * 更新処理を起動する前に失敗した時は、止めるものがありません。
+ */
+export async function stopSavedRefresher(): Promise<void> {
+  const pid = Number.parseInt(getState("daemonPid"), 10);
+  const pidPath = getState("daemonPidPath");
+  if (pid > 0 && pidPath !== "") {
+    await stopRefresher(pid, pidPath);
+  }
+}
+
+/** 更新処理のログを、ジョブのログへ折り畳んで出します。 */
+export async function showRefresherLog(): Promise<void> {
   const logPath = getState("daemonLog");
   if (logPath === "") {
     return;
   }
   try {
-    group("netrc refresher log", await readFile(logPath, "utf8"));
+    group("token refresher log", await readFile(logPath, "utf8"));
   } catch (err) {
-    warning(`could not read the netrc refresher log: ${errorMessage(err)}`);
+    warning(`could not read the token refresher log: ${errorMessage(err)}`);
   }
 }
 
@@ -81,12 +94,7 @@ async function removeNetrcFiles(): Promise<void> {
 }
 
 export async function post(): Promise<void> {
-  const pid = Number.parseInt(getState("daemonPid"), 10);
-  const pidPath = getState("daemonPidPath");
-  // 更新処理を起動する前に失敗した時は、止めるものがありません。
-  if (pid > 0 && pidPath !== "") {
-    await stopRefresher(pid, pidPath);
-  }
+  await stopSavedRefresher();
   await showRefresherLog();
   await removeNetrcFiles();
 }

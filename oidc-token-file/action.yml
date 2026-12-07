@@ -1,0 +1,41 @@
+name: niks3 OIDC token file
+author: ncaq
+description: >-
+  Keep a file with a fresh GitHub OIDC token
+  so that a job can push to a niks3 cache explicitly
+  when niks3-action cannot push through the post-build-hook.
+
+inputs:
+  server-url:
+    description: niks3 server endpoint URL
+    required: true
+  mode:
+    description: >-
+      `auto` writes the token file only when niks3-action cannot push through the post-build-hook.
+      `always` writes it regardless, which is for testing this action on a runner where it can.
+    required: false
+    default: "auto"
+
+outputs:
+  hook-usable:
+    description: >-
+      `true` when niks3-action can push through the post-build-hook.
+      `false` when it cannot, which is when the nix-daemon does not trust the runner user,
+      or when niks3-action does not take the runner user as trusted
+      so that it would scan the store instead.
+      niks3-action takes the runner user as trusted
+      when the user can write to `/nix/store` directly,
+      or when `trusted-users` lists the user name or `*`.
+      Empty when niks3-action takes the runner user as trusted
+      but the nix-daemon does not say whether it trusts the runner user.
+  token-file:
+    description: >-
+      Path of the token file, which is also exported as `NIKS3_AUTH_TOKEN_FILE`
+      together with `NIKS3_SERVER_URL`.
+      Empty when no token file was written.
+
+# Node.js 24はTypeScriptの型を取り除いてそのまま実行するので、ビルドせずに指定します。
+runs:
+  using: node24
+  main: index.ts
+  post: index.ts

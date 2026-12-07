@@ -32,7 +32,7 @@
           ...
         }:
         let
-          # `oidc-netrc`はランナーのNode.js 24が直接実行するので、
+          # `oidc-netrc`と`oidc-token-file`はランナーのNode.js 24が直接実行するので、
           # 型検査やテストも同じメジャーバージョンで行います。
           nodejs = pkgs.nodejs_24;
 
@@ -58,6 +58,7 @@
 
             ./.github/scripts
             ./oidc-netrc
+            ./oidc-token-file
             ./test
 
             ./.editorconfig
@@ -130,6 +131,7 @@
                   ".github/workflows/*.yml"
                   "action.yml"
                   "oidc-netrc/action.yml"
+                  "oidc-token-file/action.yml"
                 ];
               };
               editorconfig-checker = {

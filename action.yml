@@ -42,6 +42,21 @@ inputs:
     required: false
     default: "3600"
 
+outputs:
+  niks3-token-file:
+    description: >-
+      Path of a file kept with a fresh OIDC token for `niks3 push`.
+      It is written only when niks3-action cannot push through the post-build-hook,
+      which is when the nix-daemon does not trust the runner user
+      or niks3-action does not take the runner user as trusted.
+      niks3-action takes the runner user as trusted
+      when the user can write to `/nix/store` directly,
+      or when `trusted-users` lists the user name or `*`.
+      This action does not push then, and the job has to push what it built.
+      The same path is exported as `NIKS3_AUTH_TOKEN_FILE` together with `NIKS3_SERVER_URL`.
+      Empty when builds are pushed through the post-build-hook, or when the job cannot push.
+    value: ${{ steps.niks3-token.outputs.token-file }}
+
 runs:
   using: composite
   steps:
@@ -170,17 +185,40 @@ runs:
       with:
         server-url: "${{ steps.niks3-endpoint.outputs.url }}"
 
+    # niks3-actionが`post-build-hook`でpushできるかを調べます。
+    # nix-daemonは信頼したユーザから送られた`post-build-hook`しか受け入れないので、
+    # 信頼されていないランナーでは、niks3-actionはビルドのたびにpushする方式を使えません。
+    # nix-daemonが信頼していても、niks3-actionは`trusted-users`のグループの指定を見ないので、
+    # グループの指定で信頼されているランナーでは、やはりこの方式を使いません。
+    # その時は、ジョブが自分でビルドしたものを`niks3 push`でpushできるように、
+    # OIDCトークンを書いたファイルを用意して、
+    # `NIKS3_SERVER_URL`と`NIKS3_AUTH_TOKEN_FILE`で以降のステップへ知らせます。
+    # トークンは約5分で切れるので、切れる前にバックグラウンドで書き直し続けます。
+    # `post-build-hook`でpushできるランナーでは、調べた結果を出力するだけです。
+    - name: Setup niks3 explicit push authentication
+      id: niks3-token
+      uses: $/oidc-token-file
+      with:
+        server-url: "${{ steps.niks3-endpoint.outputs.url }}"
+
     # OIDC認証を使うのでsecretは不要です。
-    # セルフホステッドランナーで`trusted-users`に含まれない場合は、
-    # `post-build-hook`ではなく`/nix/store`のスキャンによるpushに自動でフォールバックします。
     - name: Setup niks3 cache
       uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
       with:
         server-url: "${{ steps.niks3-endpoint.outputs.url }}"
         niks3-bin: "${{ steps.niks3.outputs.bin }}"
         # フォークからのPRはキャッシュへのプッシュをスキップ。
-        skip-push: ${{ github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name != github.repository }}
+        #
+        # `post-build-hook`でpushできない時もスキップします。
+        # その時のniks3-actionは、ジョブの前後で`/nix/store`を見比べて増えたパスを全てpushします。
+        # ストアをホストや他のランナーと共有しているセルフホステッドランナーでは、
+        # ジョブと無関係に増えたパスまでpushしてしまいます。
+        # 何をpushするかを知っているのはジョブなので、上のステップが用意したトークンでジョブにpushさせます。
+        # niks3-actionが信頼されていると見ていて、nix-daemonが信頼しているかを答えなかった時だけは、
+        # スキップせずにniks3-actionの判断に任せます。
+        skip-push: ${{ (github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name != github.repository) ||
+          steps.niks3-token.outputs.hook-usable == 'false' }}
         # アップロードが終わらないうちにデーモンを殺すとキャッシュが欠落します。
         # 重いビルドほどアップロード量が多くてタイムアウトしやすく、
         # そしてそういうビルドほどキャッシュが欠落した時の再ビルドコストが高いため、

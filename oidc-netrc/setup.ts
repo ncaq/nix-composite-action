@@ -1,10 +1,12 @@
 // main stepです。
 // 認証が要るsubstituterのために、netrcを書いてNixに読ませ、書き直しの処理を起動します。
 
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
+import type { Mode } from "./input.ts";
+import { makeWorkDir, parseMode, parseServerUrl } from "./input.ts";
 import type { CacheConfig, IdToken, NetrcFiles, TokenRequest } from "./netrc.ts";
 import {
   basicCredential,
@@ -30,34 +32,6 @@ import {
   setSecret,
   warning,
 } from "./workflow-command.ts";
-
-/**
- * 入力`mode`の値です。
- * `auto`は匿名の読み込みが拒否される時だけnetrcを書き、
- * `always`はテストのために必ず書きます。
- */
-const modes = ["auto", "always"] as const;
-type Mode = (typeof modes)[number];
-
-function parseMode(value: string): Mode {
-  const mode = modes.find((m) => m === (value === "" ? "auto" : value));
-  if (mode == null) {
-    throw new Error(`input 'mode' must be one of ${modes.join(", ")}, got '${value}'`);
-  }
-  return mode;
-}
-
-/** 入力`server-url`を読みます。URLとして不正なら設定の誤りなので、ステップを失敗させます。 */
-function parseServerUrl(value: string): URL {
-  if (value === "") {
-    throw new Error("input 'server-url' is required");
-  }
-  try {
-    return new URL(value);
-  } catch (err) {
-    throw new Error(`input 'server-url' must be a URL, got '${value}'`, { cause: err } as const);
-  }
-}
 
 /**
  * niks3-actionも同じものを取得しますが、
@@ -176,19 +150,6 @@ async function readExistingNetrc(): Promise<string> {
 }
 
 /**
- * 作業ディレクトリを、予測できない一意な名前で新しく作ります。
- * 決まった名前だと、別のユーザが先に作ったディレクトリに置かれた`nix.conf`を、
- * 信頼されたユーザの設定としてnix-daemonへ送らされかねません。
- * `mkdtemp`は新しいディレクトリを所有者だけが使える権限で作ります。
- * GitHub Actionsでは`RUNNER_TEMP`の下に作り、ランナーがジョブの終わりに消します。
- */
-async function makeWorkDir(): Promise<string> {
-  return mkdtemp(
-    path.join(process.env["RUNNER_TEMP"] ?? os.tmpdir(), "nix-composite-action-netrc-"),
-  );
-}
-
-/**
  * netrcを書く場所を作業ディレクトリに用意して、
  * ランナーに元からあるnetrcの写しを書きます。
  * `netrc-file`は1つしか指定できないので、元の認証情報を失わないように引き継ぐためです。
@@ -303,7 +264,7 @@ export async function setup(): Promise<void> {
   setSecret(token);
   setSecret(basicCredential(token));
 
-  const workDir = await makeWorkDir();
+  const workDir = await makeWorkDir("netrc");
   const files = await prepareNetrcFiles(workDir, substituter);
   await writeNetrc(files, token);
   info(`wrote netrc for ${files.host}; the token expires at ${new Date(expiresAt).toISOString()}`);
@@ -315,7 +276,7 @@ export async function setup(): Promise<void> {
   const pidPath = path.join(workDir, "daemon.pid");
   const pid = await startRefresher(logPath, {
     ...tokenRequest,
-    ...files,
+    sink: { kind: "netrc", ...files },
     expiresAt,
     pidPath,
   } as const);

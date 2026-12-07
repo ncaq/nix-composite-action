@@ -33,7 +33,7 @@ npmを使用します。
 
 ## 実行環境
 
-`oidc-netrc/`はGitHub ActionsのランナーのNode.js 24が型を取り除いて直接実行します。
+`oidc-netrc/`と`oidc-token-file/`はGitHub ActionsのランナーのNode.js 24が型を取り除いて直接実行します。
 ビルドもバンドルもしないので、
 実行時の依存パッケージ(`dependencies`)は追加できません。
 `devDependencies`は型検査、lint、テストのためにだけ使います。

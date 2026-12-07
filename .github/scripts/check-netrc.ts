@@ -5,24 +5,10 @@
 
 import { readFile } from "node:fs/promises";
 import process from "node:process";
-import { setTimeout } from "node:timers/promises";
-import {
-  decodeTokenExpiry,
-  decodeTokenPayload,
-  fetchCacheConfig,
-  getField,
-} from "../../oidc-netrc/netrc.ts";
+import { decodeTokenPayload, fetchCacheConfig, getField } from "../../oidc-netrc/netrc.ts";
 import { isTrustedNixClient, nixConfigShow, nixStoreInfo } from "../../oidc-netrc/nix.ts";
 import { info } from "../../oidc-netrc/workflow-command.ts";
-
-/** 書き直しを確かめる間隔です。 */
-const pollIntervalMs = 10_000 as const;
-/**
- * 書き直しを待つ回数です。
- * GitHubのOIDCトークンは約5分で切れて、その2分前に書き直されるので、
- * 約3分で書き直されるはずですが、余裕を持って10分待ちます。
- */
-const maxPolls = 60 as const;
+import { waitForRefresh } from "./wait-for-refresh.ts";
 
 interface NetrcEntry {
   host: string;
@@ -86,30 +72,6 @@ async function checkEntry(serverUrl: URL, entry: NetrcEntry): Promise<URL> {
 }
 
 /**
- * トークンが書き直されるまで待って、期限の前に書き直されたことを確かめます。
- * 前の確認の結果を見てから次を待つので、直列に繰り返します。
- */
-async function waitForRefresh(netrcPath: string, token: string, polls: number): Promise<void> {
-  if (polls <= 0) {
-    throw new Error("the token was not refreshed");
-  }
-  await setTimeout(pollIntervalMs);
-  const refreshed = (await readFirstEntry(netrcPath)).token;
-  if (refreshed === token) {
-    return waitForRefresh(netrcPath, token, polls - 1);
-  }
-  const now = Date.now();
-  const expiresAt = decodeTokenExpiry(token);
-  const refreshedAt = new Date(now).toISOString();
-  const oldExpiry = new Date(expiresAt).toISOString();
-  const newExpiry = new Date(decodeTokenExpiry(refreshed)).toISOString();
-  info(`The token was refreshed at ${refreshedAt}: expiry ${oldExpiry} -> ${newExpiry}`);
-  if (now >= expiresAt) {
-    throw new Error("the token was refreshed only after it expired");
-  }
-}
-
-/**
  * `oidc-netrc`アクションが`serverUrl`に対して書いたnetrcを検査します。
  * 以下を確かめて、満たさなければ例外を投げます。
  *
@@ -137,5 +99,5 @@ export async function checkNetrc(serverUrl: URL): Promise<void> {
   // これはトークンを送っても読み込みが壊れないことの確認です。
   info(JSON.stringify(await nixStoreInfo(substituterUrl)));
 
-  await waitForRefresh(netrcPath, entry.token, maxPolls);
+  await waitForRefresh(async () => (await readFirstEntry(netrcPath)).token, entry.token);
 }

@@ -12,7 +12,7 @@
     // 出力するモジュール形式。
     // バンドラに委ねる`preserve`、Node.jsの解決に委ねる`node20`、純粋ESMの`es2022`。
     // あたりから大抵は選択することになります。
-    // `oidc-netrc`はバンドルせずにランナーのNode.jsで直接実行するので、Node.jsの解決に合わせます。
+    // `oidc-netrc`と`oidc-token-file`はバンドルせずにランナーのNode.jsで直接実行するので、Node.jsの解決に合わせます。
     "module": "node20",
     // import文のパス解決アルゴリズム。
     // バンドラを想定した寛容な解決を行う`bundler`、Node.js公式の解決を行う`node16`。

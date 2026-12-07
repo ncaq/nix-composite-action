@@ -22,6 +22,7 @@ import {
   retry,
   untrustedSubstituterReason,
   writeNetrc,
+  writeTokenFile,
 } from "../oidc-netrc/netrc.ts";
 import {
   makeJwt,
@@ -382,6 +383,24 @@ describe("writeNetrc", () => {
       );
       expect((await stat(files.netrcPath)).mode & 0o777).toBe(0o600);
       expect((await readdir(dir)).toSorted()).toEqual(["netrc", "netrc-base"]);
+    });
+  });
+});
+
+describe("writeTokenFile", () => {
+  test("replaces the token file readable only by the owner", async () => {
+    await withTempDir(async (dir) => {
+      const file = path.join(dir, "token");
+      // 他のユーザが読める古いファイルがあっても、権限を絞って作り直します。
+      await writeFile(file, "old\n", { mode: 0o644 } as const);
+
+      await writeTokenFile(file, "first");
+      await writeTokenFile(file, "second");
+
+      // `niks3`は末尾の空白を取り除いて読みます。
+      expect(await readFile(file, "utf8")).toBe("second\n");
+      expect((await stat(file)).mode & 0o777).toBe(0o600);
+      expect(await readdir(dir)).toEqual(["token"]);
     });
   });
 });
