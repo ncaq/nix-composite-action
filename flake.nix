@@ -108,7 +108,7 @@
             type = "github";
             owner = "Mic92";
             repo = "niks3";
-            rev = "3a0b84e4f909726de179b9f210e1ed1e56767b2e"; # v1.19.0
+            rev = "fad8dfbf435a7f2519c101122e61c8731efb3066"; # v1.20.0
           };
           niks3-packages = import "${niks3-src}/nix/packages" { inherit pkgs; };
         in
